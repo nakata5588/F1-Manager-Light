@@ -1,4 +1,4 @@
-import React,{useEffect,useMemo,useRef,useState}from "react";
+import React,{useEffect,useLayoutEffect,useMemo,useRef,useState}from "react";
 import {pointAtTrackProgress,trackGeometryViewBox} from "../../domain/trackLayout.js";
 import RaceCarVisual from "../race/RaceCarVisual.jsx";
 import {historicalRaceCarLivery} from "../../domain/raceCarLiveries.js";
@@ -11,6 +11,11 @@ const FOLLOW_ZOOM=9;
 const MIN_FOLLOW_ZOOM=2.5;
 const MAX_FOLLOW_ZOOM=16;
 const CAR_VISUAL_SCALE=0.90;
+// Below this effective camera zoom the physically-scaled car sprites are only
+// a few pixels long, so the overview draws readable driver markers instead.
+const OVERVIEW_MARKER_ZOOM=4.5;
+// Fallback extrapolation horizon before the snapshot cadence is known.
+const DEFAULT_MAX_EXTRAPOLATION_S=.5;
 
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,Number(value)||0));
 const finite=(value,fallback=0)=>{
@@ -25,6 +30,7 @@ const wrap=(value,length)=>{
 
 function driverId(row){return String(row?.driver_id??row?.id??"");}
 function teamId(row){return String(row?.team_id??row?.id??"");}
+function carKey(row){return String(row?.car_id||row?.driver_id||"");}
 
 function driverName(drivers,id){
   const driver=(drivers||[]).find((row)=>driverId(row)===String(id??""));
@@ -129,7 +135,14 @@ function positionDelta(value){
 function renderAnchor(anchor,now){
   if(!anchor)return null;
   const elapsedReal=Math.max(0,(now-anchor.realAtMs)/1000);
-  const canonicalElapsed=elapsedReal*anchor.playbackSpeed*(anchor.playbackRunning?1:0);
+  // Dead-reckon forward only up to roughly one expected snapshot interval.
+  // Unbounded extrapolation made cars run ahead whenever a snapshot arrived
+  // late and then visibly snap back once the authoritative position landed.
+  const motionReal=Math.min(
+    elapsedReal,
+    Math.max(.05,finite(anchor.maxExtrapolationS,DEFAULT_MAX_EXTRAPOLATION_S))
+  );
+  const canonicalElapsed=motionReal*anchor.playbackSpeed*(anchor.playbackRunning?1:0);
   const absoluteDecay=Math.exp(-elapsedReal/Math.max(.12,anchor.absoluteCorrectionTauS));
   const lateralDecay=Math.exp(-elapsedReal/Math.max(.08,anchor.lateralCorrectionTauS));
   return {
@@ -143,21 +156,44 @@ function renderAnchor(anchor,now){
   };
 }
 
-function useContinuousCars(view,{playbackRunning=false,playbackSpeed=1}={}){
+// Keeps one motion anchor per car, refreshed whenever a new canonical snapshot
+// arrives. Rendering between snapshots happens imperatively (see
+// drawRaceFrame) so React only re-renders on snapshot changes, not 60×/s.
+function useCarAnchors(view,{playbackRunning=false,playbackSpeed=1}={}){
   const rows=Array.isArray(view?.classification)?view.classification:[];
   const trackLengthM=Math.max(1,finite(view?.track_length_m,1));
   const anchorsRef=useRef(new Map());
   const displayRef=useRef(new Map());
-  const [display,setDisplay]=useState(rows);
-  const tick=finite(view?.canonical_tick,0);
+  const cadenceRef=useRef({lastRows:null,lastRealMs:null,emaMs:null,speed:null});
 
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     const now=performance.now();
+    const cadence=cadenceRef.current;
+    const speed=Math.max(.05,finite(playbackSpeed,1));
+    if(cadence.speed!==speed||!playbackRunning){
+      cadence.emaMs=null;
+      cadence.lastRealMs=null;
+    }
+    cadence.speed=speed;
+    if(rows!==cadence.lastRows&&playbackRunning){
+      if(cadence.lastRealMs!=null){
+        const interval=now-cadence.lastRealMs;
+        if(interval>4&&interval<3000){
+          cadence.emaMs=cadence.emaMs==null?interval:cadence.emaMs*.7+interval*.3;
+        }
+      }
+      cadence.lastRealMs=now;
+    }
+    cadence.lastRows=rows;
+    const maxExtrapolationS=cadence.emaMs==null
+      ?DEFAULT_MAX_EXTRAPOLATION_S
+      :clamp(cadence.emaMs*1.35/1000,.12,1.2);
+
     const previous=anchorsRef.current;
     const next=new Map();
 
     for(const row of rows){
-      const id=String(row?.car_id??row?.driver_id??"");
+      const id=carKey(row);
       if(!id)continue;
       const previousAnchor=previous.get(id);
       const previousRendered=displayRef.current.get(id)||
@@ -179,52 +215,21 @@ function useContinuousCars(view,{playbackRunning=false,playbackSpeed=1}={}){
         speedMs:Math.max(0,finite(row?.speed_ms,finite(row?.speed_kmh,0)/3.6)),
         realAtMs:now,
         playbackRunning:Boolean(playbackRunning),
-        playbackSpeed:Math.max(.05,finite(playbackSpeed,1)),
+        playbackSpeed:speed,
+        maxExtrapolationS,
         // Longitudinal correction stays deliberately slower at x16 to avoid
         // snapshot jumps. Lateral battle intent must remain readable instead
         // of being averaged away by the same high-speed smoothing constant.
-        absoluteCorrectionTauS:playbackSpeed>=16?.42:playbackSpeed>=8?.20:.32,
-        lateralCorrectionTauS:playbackSpeed>=16?.14:playbackSpeed>=8?.16:.20,
+        absoluteCorrectionTauS:speed>=16?.42:speed>=8?.20:.32,
+        lateralCorrectionTauS:speed>=16?.14:speed>=8?.16:.20,
         absoluteCorrectionM:reset?0:correctionAbsolute,
         lateralCorrectionM:reset?0:correctionLateral,
       });
     }
     anchorsRef.current=next;
-  },[tick,playbackRunning,playbackSpeed,trackLengthM,rows]);
+  },[playbackRunning,playbackSpeed,trackLengthM,rows]);
 
-  useEffect(()=>{
-    let frame=null;
-    let alive=true;
-    const draw=(now)=>{
-      if(!alive)return;
-      const nextRows=[];
-      const nextMap=new Map();
-      for(const [id,anchor] of anchorsRef.current.entries()){
-        const rendered=renderAnchor(anchor,now);
-        if(!rendered)continue;
-        const distanceAlongLapM=wrap(rendered.absoluteDistanceM,trackLengthM);
-        nextRows.push({
-          ...anchor.row,
-          id,
-          absolute_distance_m:rendered.absoluteDistanceM,
-          distance_along_lap_m:distanceAlongLapM,
-          track_progress:distanceAlongLapM/trackLengthM,
-          lateral_offset_m:rendered.lateralOffsetM,
-        });
-        nextMap.set(id,rendered);
-      }
-      displayRef.current=nextMap;
-      setDisplay(nextRows);
-      frame=window.requestAnimationFrame(draw);
-    };
-    frame=window.requestAnimationFrame(draw);
-    return ()=>{
-      alive=false;
-      if(frame!=null)window.cancelAnimationFrame(frame);
-    };
-  },[trackLengthM]);
-
-  return display;
+  return {anchorsRef,displayRef};
 }
 
 function pointAtOpenPolylineProgress(points,progress){
@@ -280,6 +285,82 @@ function viewBoxAround(base,center,zoom){
   const cx=clamp(center?.x??x+width/2,x+nextWidth/2,x+width-nextWidth/2);
   const cy=clamp(center?.y??y+height/2,y+nextHeight/2,y+height-nextHeight/2);
   return [cx-nextWidth/2,cy-nextHeight/2,nextWidth,nextHeight];
+}
+
+// Full on-screen pose for one car: track position plus the pit-lane blend.
+function computeCarPose(row,rendered,scene){
+  const {geometry,trackLengthM,unitsPerMeter,pitLanePoints,pitAvailable,teamIds}=scene;
+  const progress=wrap(rendered.absoluteDistanceM,trackLengthM)/trackLengthM;
+  const trackPose=sampleCarPose(geometry,progress,rendered.lateralOffsetM,unitsPerMeter,trackLengthM);
+  if(!trackPose)return null;
+  const pitActive=Boolean(row?.pit_state?.active)&&pitAvailable&&pitLanePoints.length>1;
+  if(!pitActive)return {...trackPose,progress};
+  const boxProgress=raceViewPitBoxProgress(teamIds,row?.team_id);
+  const laneProgress=pitLaneProgressForPhase(row.pit_state,{boxProgress});
+  const mix=pitLaneMixForPhase(row.pit_state);
+  const pitPose=laneProgress==null?null:pointAtOpenPolylineProgress(pitLanePoints,laneProgress);
+  if(!pitPose)return {...trackPose,progress};
+  const headingA=trackPose.heading*Math.PI/180;
+  const headingB=pitPose.heading*Math.PI/180;
+  const vx=(1-mix)*Math.cos(headingA)+mix*Math.cos(headingB);
+  const vy=(1-mix)*Math.sin(headingA)+mix*Math.sin(headingB);
+  return {
+    x:trackPose.x+(pitPose.x-trackPose.x)*mix,
+    y:trackPose.y+(pitPose.y-trackPose.y)*mix,
+    heading:Math.atan2(vy,vx)*180/Math.PI,
+    progress,
+  };
+}
+
+// Imperative per-frame update: moves car nodes and the follow camera without
+// going through React. Called from requestAnimationFrame and after commits.
+function drawRaceFrame(now,{scene,anchorsRef,displayRef,nodesRef,svgRef,followBoxRef}){
+  if(!scene?.geometry)return;
+  const nextDisplay=new Map();
+  let selectedPose=null;
+  let selectedRow=null;
+  for(const [id,anchor] of anchorsRef.current.entries()){
+    const rendered=renderAnchor(anchor,now);
+    if(!rendered)continue;
+    // Cars never reverse on track: if a late snapshot lands slightly behind
+    // what is already on screen, hold position and let the car catch up
+    // instead of visibly sliding backwards. Large gaps still reset.
+    const last=displayRef.current.get(id);
+    const lag=last?last.absoluteDistanceM-rendered.absoluteDistanceM:0;
+    if(lag>0&&lag<scene.trackLengthM*.05){
+      rendered.absoluteDistanceM=last.absoluteDistanceM;
+    }
+    nextDisplay.set(id,rendered);
+    const node=nodesRef.current.get(id);
+    const isSelected=Boolean(scene.selectedDriverId)&&String(anchor.row?.driver_id??"")===scene.selectedDriverId;
+    if(!node?.pos&&!isSelected)continue;
+    const pose=computeCarPose(anchor.row,rendered,scene);
+    if(!pose)continue;
+    if(node?.pos)node.pos.setAttribute("transform",`translate(${pose.x.toFixed(3)} ${pose.y.toFixed(3)})`);
+    if(node?.rot)node.rot.setAttribute("transform",`rotate(${pose.heading.toFixed(2)})`);
+    if(isSelected){selectedPose=pose;selectedRow=anchor.row;}
+  }
+  displayRef.current=nextDisplay;
+
+  if(scene.cameraMode==="follow"&&selectedPose&&svgRef.current){
+    const lookAheadM=clamp(finite(selectedRow?.speed_kmh,0)*.18,28,92);
+    const ahead=sampleCarPose(
+      scene.geometry,
+      wrap(selectedPose.progress+lookAheadM/scene.trackLengthM,1),
+      displayRef.current.get(carKey(selectedRow))?.lateralOffsetM??0,
+      scene.unitsPerMeter,
+      scene.trackLengthM
+    );
+    const target=ahead
+      ?{
+        x:selectedPose.x+(ahead.x-selectedPose.x)*.34,
+        y:selectedPose.y+(ahead.y-selectedPose.y)*.34,
+      }
+      :selectedPose;
+    const box=viewBoxAround(scene.baseViewBox,target,scene.zoom);
+    followBoxRef.current=box;
+    svgRef.current.setAttribute("viewBox",box.join(" "));
+  }
 }
 
 const ControlTower=React.memo(function ControlTower({
@@ -401,8 +482,28 @@ function StartingGrid({cars,geometry,trackLengthM,unitsPerMeter}){
   </g>;
 }
 
+function DriverMarker({radius,color,code,active,mine,retired,showLabel}){
+  const r=Math.max(.01,radius);
+  const ring=active?"#ffffff":mine?"#67e8f9":"#05070b";
+  return <g>
+    <circle r={r*1.7} fill="#05070b" opacity=".35"/>
+    <circle r={r} fill={retired?"#64748b":color} stroke={ring} strokeWidth={r*(active||mine?.42:.26)}/>
+    {showLabel?<text
+      x={r*1.75}
+      y={r*.48}
+      fontSize={r*1.45}
+      fontWeight="900"
+      letterSpacing={r*.06}
+      fill={retired?"#94a3b8":active?"#ffffff":mine?"#cffafe":"#f1f5f9"}
+      stroke="#05070b"
+      strokeWidth={r*.34}
+      paintOrder="stroke"
+    >{code}</text>:null}
+  </g>;
+}
+
 function UndercutTrackViewport({
-  view,cars,trackLengthM,drivers,teams,teamBrands,selectedDriverId,onSelectDriver,year,playbackRunning,playbackSpeed,
+  view,cars,trackLengthM,drivers,teams,teamBrands,selectedDriverId,onSelectDriver,year,playbackRunning,playbackSpeed,playerTeamId,
 }){
   const teamIds=useMemo(()=>{
     const unique=[];
@@ -423,11 +524,15 @@ function UndercutTrackViewport({
     ()=>geometry?trackGeometryViewBox(geometry,{paddingRatio:.05,minPadding:18}):[0,0,1000,600],
     [geometry]
   );
-  const visualCars=useContinuousCars(view,{playbackRunning,playbackSpeed});
+  const {anchorsRef,displayRef}=useCarAnchors(view,{playbackRunning,playbackSpeed});
   const viewportRef=useRef(null);
+  const svgRef=useRef(null);
+  const nodesRef=useRef(new Map());
+  const followBoxRef=useRef(null);
+  const sceneRef=useRef(null);
   const [cameraMode,setCameraMode]=useState(selectedDriverId?"follow":"fit");
   const [zoom,setZoom]=useState(FOLLOW_ZOOM);
-  const selected=visualCars.find((car)=>String(car?.driver_id||"")===String(selectedDriverId||""))||null;
+  const selected=(cars||[]).find((car)=>String(car?.driver_id||"")===String(selectedDriverId||""))||null;
   const physicalWidthM=Math.max(7,finite(view?.track_width?.physicalWidthM,12.5));
   // Keep road width, car size and longitudinal gaps in the same world scale.
   // Camera zoom provides readability; the road stroke no longer inflates the
@@ -441,35 +546,90 @@ function UndercutTrackViewport({
     trackWidthM:physicalWidthM,
     asphaltWidthSvg,
   });
-  const selectedPose=selected&&geometry
-    ?sampleCarPose(geometry,selected.track_progress,selected.lateral_offset_m,unitsPerMeter,trackLengthM)
-    :null;
-  const selectedLookAheadPose=selected&&geometry
-    ?sampleCarPose(
-      geometry,
-      wrap(selected.track_progress+(clamp(finite(selected.speed_kmh,0)*.18,28,92)/trackLengthM),1),
-      selected.lateral_offset_m,
-      unitsPerMeter,
-      trackLengthM
-    )
-    :null;
-  const cameraTarget=selectedPose&&selectedLookAheadPose
-    ?{
-      x:selectedPose.x+(selectedLookAheadPose.x-selectedPose.x)*.34,
-      y:selectedPose.y+(selectedLookAheadPose.y-selectedPose.y)*.34,
+  const pitLanePoints=Array.isArray(view?.pit_lane?.points)?view.pit_lane.points:[];
+  const followActive=cameraMode==="follow"&&Boolean(selected);
+  const staticBox=cameraMode==="free"
+    ?viewBoxAround(baseViewBox,{
+      x:baseViewBox[0]+baseViewBox[2]/2,
+      y:baseViewBox[1]+baseViewBox[3]/2,
+    },zoom)
+    :baseViewBox;
+  // In follow mode the animation loop owns the viewBox; React just renders the
+  // most recent frame's box so a re-render never yanks the camera back.
+  const cameraBox=followActive&&followBoxRef.current?followBoxRef.current:staticBox;
+  const effectiveZoom=cameraMode==="fit"||(cameraMode==="follow"&&!selected)?1:zoom;
+  const markerMode=effectiveZoom<OVERVIEW_MARKER_ZOOM;
+  const markerRadius=(baseViewBox[2]/Math.max(1,effectiveZoom))*.0085;
+
+  sceneRef.current={
+    geometry,
+    trackLengthM,
+    unitsPerMeter,
+    pitLanePoints,
+    pitAvailable:Boolean(view?.pit_lane?.available),
+    teamIds,
+    baseViewBox,
+    zoom,
+    cameraMode:followActive?"follow":cameraMode,
+    selectedDriverId:String(selectedDriverId||""),
+  };
+
+  const carStatics=useMemo(()=>{
+    const map=new Map();
+    for(const car of cars||[]){
+      const id=carKey(car);
+      if(!id||map.has(id))continue;
+      const teamLabel=teamName(teams,car.team_id);
+      const palette=teamVisualPalette(teamBrands,car.team_id,year,teamLabel);
+      const calibrated=raceCarPresentationTransform({
+        year,
+        model:palette.model,
+        trackWidthM:physicalWidthM,
+        asphaltWidthSvg,
+        trackLengthM,
+        visualTrackLengthSvg:geometry?.total_length,
+      });
+      map.set(id,{
+        palette,
+        calibrated,
+        code:shortName(drivers,car.driver_id),
+        number:driverNumber(drivers,car.driver_id),
+      });
     }
-    :selectedPose;
-  const cameraBox=cameraMode==="follow"&&cameraTarget
-    ?viewBoxAround(baseViewBox,cameraTarget,zoom)
-    :cameraMode==="free"
-      ?viewBoxAround(baseViewBox,{
-        x:baseViewBox[0]+baseViewBox[2]/2,
-        y:baseViewBox[1]+baseViewBox[3]/2,
-      },zoom)
-      :baseViewBox;
+    return map;
+  },[cars,teams,teamBrands,year,drivers,physicalWidthM,asphaltWidthSvg,trackLengthM,geometry?.total_length]);
+
+  // Position freshly committed nodes before the browser paints them.
+  useLayoutEffect(()=>{
+    drawRaceFrame(performance.now(),{scene:sceneRef.current,anchorsRef,displayRef,nodesRef,svgRef,followBoxRef});
+  });
+
+  useEffect(()=>{
+    let frame=null;
+    let alive=true;
+    const tick=(now)=>{
+      if(!alive)return;
+      drawRaceFrame(now,{scene:sceneRef.current,anchorsRef,displayRef,nodesRef,svgRef,followBoxRef});
+      frame=window.requestAnimationFrame(tick);
+    };
+    frame=window.requestAnimationFrame(tick);
+    return ()=>{
+      alive=false;
+      if(frame!=null)window.cancelAnimationFrame(frame);
+    };
+  },[anchorsRef,displayRef]);
+
+  const registerNode=(id,part)=>(node)=>{
+    const map=nodesRef.current;
+    const entry=map.get(id)||{};
+    if(node)entry[part]=node;
+    else delete entry[part];
+    if(entry.pos||entry.rot)map.set(id,entry);
+    else map.delete(id);
+  };
+
   const points=geometry?.points||[];
   const polyline=points.length?[...points,points[0]].map((point)=>point.join(",")).join(" "):"";
-  const pitLanePoints=Array.isArray(view?.pit_lane?.points)?view.pit_lane.points:[];
   const pitPolyline=pitLanePoints.map((point)=>point.join(",")).join(" ");
   const trackState=view?.track_state||{};
   const wetness=clamp(trackState?.track_wetness,0,1);
@@ -517,6 +677,8 @@ function UndercutTrackViewport({
     return ()=>node.removeEventListener("wheel",onWheel);
   },[hasSelected,cameraMode]);
 
+  const visibleCars=(cars||[]).filter((car)=>!car?.retired||car?.retirement_trackside?.visible!==false);
+
   return <div
     ref={viewportRef}
     className="relative min-h-0 overflow-hidden bg-[#759b3b]"
@@ -540,7 +702,7 @@ function UndercutTrackViewport({
         :"border-amber-200/40 bg-amber-500/90 text-black")
     }>{controlLabel}</div>:null}
 
-    {geometry?<svg className="h-full w-full" viewBox={cameraBox.join(" ")} preserveAspectRatio="xMidYMid meet" aria-label="Undercut-inspired race track">
+    {geometry?<svg ref={svgRef} className="h-full w-full" viewBox={cameraBox.join(" ")} preserveAspectRatio="xMidYMid meet" aria-label="Race track">
       <rect x={baseViewBox[0]} y={baseViewBox[1]} width={baseViewBox[2]} height={baseViewBox[3]} fill={wetness>0.05?"#647f38":"#759b3b"}/>
       <polyline points={polyline} fill="none" stroke="#25292d" strokeWidth={asphaltWidthSvg*1.17} strokeLinecap="round" strokeLinejoin="round" opacity=".7"/>
       <polyline points={polyline} fill="none" stroke="#f5f5f4" strokeWidth={asphaltWidthSvg*1.08} strokeLinecap="round" strokeLinejoin="round"/>
@@ -550,73 +712,61 @@ function UndercutTrackViewport({
         <polyline points={pitPolyline} fill="none" stroke="#686b70" strokeWidth={asphaltWidthSvg*.62} strokeLinecap="round" strokeLinejoin="round"/>
       </g>:null}
       <StartingGrid cars={cars} geometry={geometry} trackLengthM={trackLengthM} unitsPerMeter={unitsPerMeter}/>
-      {visualCars.filter((car)=>!car?.retired||car?.retirement_trackside?.visible!==false).map((car)=>{
-        const trackPose=sampleCarPose(geometry,car.track_progress,car.lateral_offset_m,unitsPerMeter,trackLengthM);
-        if(!trackPose)return null;
-        let pose=trackPose;
-        const pitActive=Boolean(car?.pit_state?.active)&&view?.pit_lane?.available&&pitLanePoints.length>1;
-        if(pitActive){
-          const boxProgress=raceViewPitBoxProgress(teamIds,car?.team_id);
-          const laneProgress=pitLaneProgressForPhase(car.pit_state,{boxProgress});
-          const mix=pitLaneMixForPhase(car.pit_state);
-          const pitPose=laneProgress==null?null:pointAtOpenPolylineProgress(pitLanePoints,laneProgress);
-          if(pitPose){
-            const headingA=trackPose.heading*Math.PI/180;
-            const headingB=pitPose.heading*Math.PI/180;
-            const vx=(1-mix)*Math.cos(headingA)+mix*Math.cos(headingB);
-            const vy=(1-mix)*Math.sin(headingA)+mix*Math.sin(headingB);
-            pose={
-              x:trackPose.x+(pitPose.x-trackPose.x)*mix,
-              y:trackPose.y+(pitPose.y-trackPose.y)*mix,
-              heading:Math.atan2(vy,vx)*180/Math.PI,
-            };
-          }
-        }
+      {visibleCars.map((car)=>{
+        const id=carKey(car);
+        const statics=carStatics.get(id);
+        if(!id||!statics)return null;
+        const {palette,calibrated,code,number}=statics;
         const active=String(car?.driver_id||"")===String(selectedDriverId||"");
-        const teamLabel=teamName(teams,car.team_id);
-        const palette=teamVisualPalette(teamBrands,car.team_id,year,teamLabel);
-        const calibrated=raceCarPresentationTransform({
-          year,
-          model:palette.model,
-          trackWidthM:physicalWidthM,
-          asphaltWidthSvg,
-          trackLengthM,
-          visualTrackLengthSvg:geometry?.total_length,
-        });
+        const mine=String(car?.team_id||"")===String(playerTeamId||"");
         const renderedCarLength=Math.max(1,calibrated.nativeLength*calibrated.scaleX*CAR_VISUAL_SCALE);
         const renderedCarWidth=Math.max(1,calibrated.nativeWidth*calibrated.scaleY*CAR_VISUAL_SCALE);
+        // The outer group is positioned by drawRaceFrame; the inner group
+        // carries the heading so markers/badges can stay upright.
         return <g
-          key={String(car?.car_id||car?.driver_id)}
+          key={id}
+          ref={registerNode(id,"pos")}
           role="button"
           tabIndex="0"
-          transform={`translate(${pose.x} ${pose.y}) rotate(${pose.heading})`}
+          aria-label={`${code} P${finite(car.position,0)}`}
           onPointerDown={(event)=>event.stopPropagation()}
           onClick={(event)=>{event.stopPropagation();selectAndFollow(car.driver_id);}}
           onKeyDown={(event)=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();selectAndFollow(car.driver_id);}}}
           style={{cursor:"pointer"}}
         >
-          {active?<circle r={Math.max(2.6,renderedCarLength*.92)} fill="rgba(255,255,255,.06)" stroke="#fff" strokeWidth={Math.max(.45,renderedCarWidth*.24)}/>:null}
-          {car?.team_order?.active?<g pointerEvents="none" transform="translate(0 -8)">
-            <rect x="-7.5" y="-2.4" width="15" height="4.8" rx="1.6" fill="#082f49" stroke="#67e8f9" strokeWidth=".45"/>
-            <text x="0" y=".9" textAnchor="middle" fontSize="2.5" fontWeight="900" fill="#cffafe">TEAM</text>
-          </g>:null}
-          <g transform={`scale(${calibrated.scaleX*CAR_VISUAL_SCALE} ${calibrated.scaleY*CAR_VISUAL_SCALE})`}>
-            <RaceCarVisual
-              year={year}
-              color={palette.primary}
-              secondary={palette.secondary}
-              accent={palette.accent}
-              selected={active}
-              retired={car.retired}
-              
-              lod={cameraMode==="follow"?"close":"medium"}
-              damageState={car.damage_state}
-              driverNumber={driverNumber(drivers,car.driver_id)}
-              sponsorLabel={palette.sponsor}
-              liveryPattern={palette.pattern}
-              historicalModel={palette.model}
-            />
-          </g>
+          {markerMode?<DriverMarker
+            radius={markerRadius}
+            color={palette.primary}
+            code={code}
+            active={active}
+            mine={mine}
+            retired={car.retired}
+            showLabel={active||mine||finite(car.position,99)<=3}
+          />:<>
+            {active?<circle r={Math.max(2.6,renderedCarLength*.92)} fill="rgba(255,255,255,.06)" stroke="#fff" strokeWidth={Math.max(.45,renderedCarWidth*.24)}/>:null}
+            <g ref={registerNode(id,"rot")}>
+              <g transform={`scale(${calibrated.scaleX*CAR_VISUAL_SCALE} ${calibrated.scaleY*CAR_VISUAL_SCALE})`}>
+                <RaceCarVisual
+                  year={year}
+                  color={palette.primary}
+                  secondary={palette.secondary}
+                  accent={palette.accent}
+                  selected={active}
+                  retired={car.retired}
+                  lod={cameraMode==="follow"?"close":"medium"}
+                  damageState={car.damage_state}
+                  driverNumber={number}
+                  sponsorLabel={palette.sponsor}
+                  liveryPattern={palette.pattern}
+                  historicalModel={palette.model}
+                />
+              </g>
+            </g>
+            {car?.team_order?.active?<g pointerEvents="none" transform={`translate(0 ${-Math.max(8,renderedCarLength*.9)})`}>
+              <rect x="-7.5" y="-2.4" width="15" height="4.8" rx="1.6" fill="#082f49" stroke="#67e8f9" strokeWidth=".45"/>
+              <text x="0" y=".9" textAnchor="middle" fontSize="2.5" fontWeight="900" fill="#cffafe">TEAM</text>
+            </g>:null}
+          </>}
         </g>;
       })}
     </svg>:<div className="flex h-full items-center justify-center bg-[#182018] text-sm text-slate-500">Canonical track geometry unavailable.</div>}
@@ -665,6 +815,7 @@ export default function RaceViewRebuild({
       year={year}
       playbackRunning={playbackRunning}
       playbackSpeed={playbackSpeed}
+      playerTeamId={playerTeamId}
     />
     <InfoRail
       view={view}
