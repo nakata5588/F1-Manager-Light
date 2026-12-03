@@ -1,4 +1,4 @@
-import React,{useEffect,useLayoutEffect,useMemo,useRef,useState}from "react";
+import React,{Suspense,lazy,useEffect,useLayoutEffect,useMemo,useRef,useState}from "react";
 import {pointAtTrackProgress,trackGeometryViewBox} from "../../domain/trackLayout.js";
 import RaceCarVisual from "../race/RaceCarVisual.jsx";
 import {historicalRaceCarLivery} from "../../domain/raceCarLiveries.js";
@@ -773,7 +773,7 @@ function UndercutTrackViewport({
   </div>;
 }
 
-export default function RaceViewRebuild({
+export function RaceViewClassic({
   view,
   trackId,
   year,
@@ -824,5 +824,41 @@ export default function RaceViewRebuild({
       selectedDriverId={selectedDriverId}
       forecastMessage={forecastMessage}
     />
+  </div>;
+}
+
+// Shared with the canvas race view (src/components/raceview/RaceViewCanvas.jsx).
+export {ControlTower,InfoRail,teamVisualPalette,shortName,driverName,driverNumber,teamName};
+
+// The painted canvas view is loaded lazily (it also imports the panels above).
+const RaceViewCanvas=lazy(()=>import("../raceview/RaceViewCanvas.jsx"));
+const RENDERER_STORAGE_KEY="f1ml.raceViewRenderer";
+
+function readRendererChoice(){
+  try{
+    return window.localStorage.getItem(RENDERER_STORAGE_KEY)==="classic"?"classic":"painted";
+  }catch{
+    return "painted";
+  }
+}
+
+// Default export used by RaceWeekend: the new painted view, with a switch
+// back to the classic SVG view while the new one is being validated.
+export default function RaceViewRebuild(props){
+  const [renderer,setRenderer]=useState(readRendererChoice);
+  const choose=(value)=>{
+    setRenderer(value);
+    try{window.localStorage.setItem(RENDERER_STORAGE_KEY,value);}catch{/* storage unavailable */}
+  };
+  const fallback=<div className="flex h-[calc(100vh-145px)] min-h-[650px] items-center justify-center rounded-lg border border-white/10 bg-[#080d13] text-sm text-slate-500">Loading race view…</div>;
+  return <div className="relative">
+    <div className="absolute bottom-2 right-[316px] z-50 hidden items-center gap-1 rounded border border-white/15 bg-black/70 p-1 lg:flex">
+      <span className="px-1 text-[8px] font-black uppercase tracking-[0.12em] text-slate-500">View</span>
+      <button type="button" onClick={()=>choose("painted")} className={"rounded px-2 py-0.5 text-[9px] font-black "+(renderer==="painted"?"bg-amber-300 text-black":"text-slate-300")}>NEW</button>
+      <button type="button" onClick={()=>choose("classic")} className={"rounded px-2 py-0.5 text-[9px] font-black "+(renderer==="classic"?"bg-white text-black":"text-slate-300")}>CLASSIC</button>
+    </div>
+    {renderer==="painted"
+      ?<Suspense fallback={fallback}><RaceViewCanvas {...props}/></Suspense>
+      :<RaceViewClassic {...props}/>}
   </div>;
 }
