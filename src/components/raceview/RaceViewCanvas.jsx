@@ -68,9 +68,25 @@ function carWorldPose(world,row,sample,trackLengthM,garageByTeam){
   return pose;
 }
 
+// Content signature of a polyline. The race view model is rebuilt on every
+// engine update and may hand over fresh copies of the same geometry, so the
+// (expensive) track world must be keyed by content, not by array identity.
+function polylineSignature(points){
+  if(!Array.isArray(points)||!points.length)return "none";
+  const n=points.length;
+  const picks=[];
+  for(let k=0;k<16;k+=1){
+    const point=points[Math.min(n-1,Math.floor(k*(n-1)/15))];
+    picks.push(Array.isArray(point)?`${Number(point[0]).toFixed(2)},${Number(point[1]).toFixed(2)}`:"?");
+  }
+  return `${n}:${picks.join(";")}`;
+}
+
 function useTrackWorld({view,trackId,year,teamPalettes}){
   const lineRef=view?.track_geometry?.points;
   const pitRef=view?.pit_lane?.points;
+  const lineKey=polylineSignature(lineRef);
+  const pitKey=polylineSignature(pitRef);
   const lapM=finite(view?.track_length_m,0);
   const widthM=Math.max(7,finite(view?.track_width?.physicalWidthM,12.5));
   const teamsKey=teamPalettes.map((team)=>`${team.id}:${team.color}`).join("|");
@@ -93,7 +109,7 @@ function useTrackWorld({view,trackId,year,teamPalettes}){
     if(world)world.buildMs=performance.now()-t0;
     return world;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[trackId,year,lineRef,pitRef,lapM,widthM,teamsKey]);
+  },[trackId,year,lineKey,pitKey,lapM,widthM,teamsKey]);
 }
 
 function CanvasTrackViewport({
