@@ -12,6 +12,7 @@ import {
   restoreCanonicalRaceRunner,
   runCanonicalRaceWeekendBatch,
 } from "../src/race2/runtime/RaceRuntime.js";
+import { raceWeekendCanonicalCheckpointDue } from "../src/race2/gateway/RaceWeekendRuntimeGateway.js";
 import { RACE_VIEW_PROJECTION_SOURCE } from "../src/race2/adapters/RaceViewProjection.js";
 import { createLiveRaceRunner } from "../src/race2/core/RaceRunner.js";
 import { createRaceState } from "../src/race2/core/RaceState.js";
@@ -163,6 +164,18 @@ test("RW8.14J canonical checkpoint cadence follows simulation time instead of br
   assert.equal(canonicalRaceRuntimeNeedsCheckpoint(initial,beforeBoundary),false);
   assert.equal(canonicalRaceRuntimeNeedsCheckpoint(beforeBoundary,acrossBoundary),true);
   assert.equal(canonicalRaceRuntimeNeedsCheckpoint(acrossBoundary,sameBucket),false);
+});
+
+
+test("live race checkpoints are spaced in real time, except when the race finishes",()=>{
+  const at=(ms)=>gameState({runtimeSnapshot:advanceCanonicalRaceRuntime(runtime(),ms)});
+  const a=at(4900),b=at(5100),c=at(9900),d=at(10100);
+  const options={minRealIntervalMs:15000};
+  assert.equal(raceWeekendCanonicalCheckpointDue(a,b,{...options,nowMs:1_000_000}),true);
+  assert.equal(raceWeekendCanonicalCheckpointDue(c,d,{...options,nowMs:1_003_000}),false,"race-time boundary 3 s later is skipped");
+  assert.equal(raceWeekendCanonicalCheckpointDue(c,d,{...options,nowMs:1_016_000}),true,"saved again once 15 s have passed");
+  const finished={...d,raceWeekendState:{...d.raceWeekendState,canonical_race_runtime:{...d.raceWeekendState.canonical_race_runtime,state:{...d.raceWeekendState.canonical_race_runtime.state,status:"finished"}}}};
+  assert.equal(raceWeekendCanonicalCheckpointDue(d,finished,{...options,nowMs:1_017_000}),true,"the finish is always saved");
 });
 
 
