@@ -82,6 +82,18 @@ function polylineSignature(points){
   return `${n}:${picks.join(";")}`;
 }
 
+// Pose for an interpolated car sample. Pit stops are blended between the two
+// engine snapshots around the render time, like the track distance itself.
+function sampledCarPose(world,sample,trackLengthM,garageByTeam){
+  const from=sample.from||sample.row,to=sample.to||sample.row;
+  if(!from?.pit_state?.active&&!to?.pit_state?.active){
+    return carWorldPose(world,to,sample,trackLengthM,garageByTeam);
+  }
+  const a=carWorldPose(world,from,sample,trackLengthM,garageByTeam);
+  const b=carWorldPose(world,to,sample,trackLengthM,garageByTeam);
+  return lerpPose(a,b,clamp(sample.alpha,0,1));
+}
+
 function useTrackWorld({view,trackId,year,teamPalettes}){
   const lineRef=view?.track_geometry?.points;
   const pitRef=view?.pit_lane?.points;
@@ -169,8 +181,8 @@ function CanvasTrackViewport({
   // Feed new snapshots to the motion smoother before the next paint.
   useLayoutEffect(()=>{
     perfRef.current.commits.push(performance.now());
-    motionRef.current.update(view?.classification||[],{playbackRunning,playbackSpeed,trackLengthM});
-  },[view?.classification,playbackRunning,playbackSpeed,trackLengthM]);
+    motionRef.current.update(view?.classification||[],{playbackRunning,playbackSpeed,simTimeMs:view?.canonical_time_ms});
+  },[view?.classification,view?.canonical_time_ms,playbackRunning,playbackSpeed]);
 
   // Everything the render loop needs, refreshed on each React render.
   const sceneRef=useRef({});
@@ -214,13 +226,13 @@ function CanvasTrackViewport({
       if(!cam.initialised){cam.cx=fit.cx;cam.cy=fit.cy;cam.initialised=true;}
 
       // Positions for this frame.
-      const samples=motionRef.current.sample(now,{trackLengthM:scene.trackLengthM});
+      const samples=motionRef.current.sample(now);
       const poses=[];
       let selectedPose=null,selectedRow=null;
       for(const [id,value] of samples.entries()){
         const row=value.row;
         if(row?.retired&&row?.retirement_trackside?.visible===false)continue;
-        const pose=carWorldPose(scene.world,row,value,scene.trackLengthM,scene.garageByTeam);
+        const pose=sampledCarPose(scene.world,value,scene.trackLengthM,scene.garageByTeam);
         if(!pose)continue;
         poses.push({id,row,pose});
         if(scene.selectedDriverId&&String(row?.driver_id||"")===scene.selectedDriverId){selectedPose=pose;selectedRow=row;}
