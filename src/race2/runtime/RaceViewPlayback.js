@@ -58,12 +58,28 @@ export function advanceCanonicalRaceViewTimestamp(gs,{
 // Small stateful adapter intended to live in a React ref. It owns only browser
 // frame-clock continuity; RaceRunner remains the sole owner of simulation time.
 // reset() is used on pause/resume/unmount so wall-clock gaps never become race time.
-export function createCanonicalRaceViewFrameClock(){
+//
+// Frames closer together than minIntervalMs are coalesced: the clock reports
+// zero and keeps the time for the next sample. Each non-zero sample becomes a
+// game-store commit that re-renders the race weekend page, so committing every
+// animation frame (60/s) is far more than the Race View needs; it interpolates
+// car motion between commits. Total race time is unchanged.
+export const RACE_VIEW_COMMIT_INTERVAL_MS=80;
+
+export function createCanonicalRaceViewFrameClock({minIntervalMs=RACE_VIEW_COMMIT_INTERVAL_MS}={}){
   let previousTimestampMs=null;
+  const minimum=Math.max(0,finite(minIntervalMs,0));
   const sampleElapsedMs=(timestampMs=null)=>{
     const previous=previousTimestampMs;
     const current=timestampMs==null?null:finite(timestampMs,NaN);
-    previousTimestampMs=Number.isFinite(current)?current:null;
+    if(!Number.isFinite(current)){
+      previousTimestampMs=null;
+      return 0;
+    }
+    if(previous!=null&&Number.isFinite(previous)&&current>=previous&&current-previous<minimum){
+      return 0;
+    }
+    previousTimestampMs=current;
     return raceViewFrameElapsedMs(previous,current);
   };
   return {

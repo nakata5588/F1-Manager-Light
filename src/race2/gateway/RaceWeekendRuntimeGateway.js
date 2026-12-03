@@ -62,7 +62,25 @@ export function applyRaceWeekendCanonicalRedFlagWork(gs,{gp=null,work=null}={}){
   return applyCanonicalRaceWeekendRedFlagWork(gs,{gp,work});
 }
 
+// Minimum real time between automatic checkpoints while a race is playing.
+// A checkpoint serialises the whole career to browser storage; spacing them by
+// race time alone meant several full saves per second at x16 playback.
+export const RACE_WEEKEND_CHECKPOINT_MIN_REAL_MS=15000;
+let lastRealCheckpointAtMs=null;
+
+function runtimeStatus(gs){
+  return String(gs?.raceWeekendState?.canonical_race_runtime?.state?.status||"").toLowerCase();
+}
+
 export function raceWeekendCanonicalCheckpointDue(previousGs,nextGs,options={}){
   if(!raceWeekendUsesCanonicalRuntime(nextGs))return false;
-  return canonicalRaceWeekendNeedsCheckpoint(previousGs,nextGs,options);
+  if(!canonicalRaceWeekendNeedsCheckpoint(previousGs,nextGs,options))return false;
+  const finishedNow=runtimeStatus(nextGs)==="finished"&&runtimeStatus(previousGs)!=="finished";
+  const minRealMs=Math.max(0,Number(options?.minRealIntervalMs??RACE_WEEKEND_CHECKPOINT_MIN_REAL_MS)||0);
+  const nowMs=Number.isFinite(Number(options?.nowMs))?Number(options.nowMs):Date.now();
+  if(!finishedNow&&lastRealCheckpointAtMs!=null&&nowMs>=lastRealCheckpointAtMs&&nowMs-lastRealCheckpointAtMs<minRealMs){
+    return false;
+  }
+  lastRealCheckpointAtMs=nowMs;
+  return true;
 }
