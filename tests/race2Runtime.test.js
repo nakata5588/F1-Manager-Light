@@ -13,6 +13,7 @@ import {
   runCanonicalRaceWeekendBatch,
 } from "../src/race2/runtime/RaceRuntime.js";
 import { raceWeekendCanonicalCheckpointDue } from "../src/race2/gateway/RaceWeekendRuntimeGateway.js";
+import { createCanonicalRaceViewFrameClock } from "../src/race2/runtime/RaceViewPlayback.js";
 import { RACE_VIEW_PROJECTION_SOURCE } from "../src/race2/adapters/RaceViewProjection.js";
 import { createLiveRaceRunner } from "../src/race2/core/RaceRunner.js";
 import { createRaceState } from "../src/race2/core/RaceState.js";
@@ -176,6 +177,20 @@ test("live race checkpoints are spaced in real time, except when the race finish
   assert.equal(raceWeekendCanonicalCheckpointDue(c,d,{...options,nowMs:1_016_000}),true,"saved again once 15 s have passed");
   const finished={...d,raceWeekendState:{...d.raceWeekendState,canonical_race_runtime:{...d.raceWeekendState.canonical_race_runtime,state:{...d.raceWeekendState.canonical_race_runtime.state,status:"finished"}}}};
   assert.equal(raceWeekendCanonicalCheckpointDue(d,finished,{...options,nowMs:1_017_000}),true,"the finish is always saved");
+});
+
+
+test("Race View frame clock coalesces animation frames into fewer store commits",()=>{
+  const clock=createCanonicalRaceViewFrameClock({minIntervalMs:80});
+  assert.equal(clock.sampleElapsedMs(1000),0);
+  assert.equal(clock.sampleElapsedMs(1016),0,"a 16 ms frame is held back");
+  assert.equal(clock.sampleElapsedMs(1050),0);
+  assert.equal(clock.sampleElapsedMs(1083),83,"held-back time is reported once the interval passes");
+  assert.equal(clock.sampleElapsedMs(1100),0);
+  assert.equal(clock.sampleElapsedMs(1166),83);
+  const every=createCanonicalRaceViewFrameClock({minIntervalMs:0});
+  every.sampleElapsedMs(1000);
+  assert.equal(every.sampleElapsedMs(1016),16);
 });
 
 
