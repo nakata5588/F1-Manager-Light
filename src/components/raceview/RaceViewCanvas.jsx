@@ -16,6 +16,20 @@ import { ControlTower, InfoRail, driverNumber, shortName, teamName, teamVisualPa
 const MAX_PPM=14;
 const FOLLOW_PPM=6;
 const MARKER_BELOW_PX=10; // car length on screen below which markers replace sprites
+// Upper bound for the canvas backing store. High-DPI screens otherwise ask for
+// 8M+ pixels per frame, which is what makes large windows stutter.
+const MAX_CANVAS_PIXELS=2_600_000;
+const PERF_STORAGE_KEY="f1ml.raceViewPerf";
+
+function canvasPixelRatio(W,H){
+  const device=Math.min(2,window.devicePixelRatio||1);
+  const budget=Math.sqrt(MAX_CANVAS_PIXELS/Math.max(1,W*H));
+  return Math.max(.75,Math.min(device,budget));
+}
+
+function readPerfOverlay(){
+  try{return window.localStorage.getItem(PERF_STORAGE_KEY)==="1";}catch{return false;}
+}
 
 const finite=(value,fallback=0)=>{
   if(value===null||value===undefined||value==="")return fallback;
@@ -121,8 +135,24 @@ function CanvasTrackViewport({
     staticsRef.current=map;
   },[cars,drivers,teamPalettes]);
 
+  // Optional performance readout (toggle with the P key).
+  const perfRef=useRef({enabled:readPerfOverlay(),frames:[],drawMs:[],commits:[]});
+  useEffect(()=>{
+    const onKey=(event)=>{
+      if(event.key!=="p"&&event.key!=="P")return;
+      const target=event.target;
+      if(target&&(target.isContentEditable||["INPUT","TEXTAREA","SELECT"].includes(target.tagName)))return;
+      const perf=perfRef.current;
+      perf.enabled=!perf.enabled;
+      try{window.localStorage.setItem(PERF_STORAGE_KEY,perf.enabled?"1":"0");}catch{/* storage unavailable */}
+    };
+    window.addEventListener("keydown",onKey);
+    return ()=>window.removeEventListener("keydown",onKey);
+  },[]);
+
   // Feed new snapshots to the motion smoother before the next paint.
   useLayoutEffect(()=>{
+    perfRef.current.commits.push(performance.now());
     motionRef.current.update(view?.classification||[],{playbackRunning,playbackSpeed,trackLengthM});
   },[view?.classification,playbackRunning,playbackSpeed,trackLengthM]);
 
@@ -153,9 +183,10 @@ function CanvasTrackViewport({
       frame=requestAnimationFrame(draw);
       const container=containerRef.current;
       if(!container)return;
-      const dpr=Math.min(2,window.devicePixelRatio||1);
+      const drawStartedAt=performance.now();
       const W=container.clientWidth,H=container.clientHeight;
       if(W<2||H<2)return;
+      const dpr=canvasPixelRatio(W,H);
       if(canvas.width!==Math.round(W*dpr)||canvas.height!==Math.round(H*dpr)){
         canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);
         canvas.style.width=`${W}px`;canvas.style.height=`${H}px`;
@@ -323,6 +354,29 @@ function CanvasTrackViewport({
         ctx.restore();
       }
       cam.lastView={...view,W,H};
+
+      const perf=perfRef.current;
+      const drawMs=performance.now()-drawStartedAt;
+      perf.frames.push(now);perf.drawMs.push(drawMs);
+      while(perf.frames.length&&now-perf.frames[0]>1000){perf.frames.shift();perf.drawMs.shift();}
+      while(perf.commits.length&&now-perf.commits[0]>1000)perf.commits.shift();
+      if(perf.enabled){
+        const avg=perf.drawMs.reduce((sum,value)=>sum+value,0)/Math.max(1,perf.drawMs.length);
+        const worst=Math.max(0,...perf.drawMs);
+        const lines=[
+          `${perf.frames.length} fps`,
+          `draw ${avg.toFixed(1)} ms (max ${worst.toFixed(0)})`,
+          `engine updates ${perf.commits.length}/s`,
+          `canvas ${Math.round(W*dpr)}x${Math.round(H*dpr)} @${dpr.toFixed(2)}`,
+        ];
+        ctx.save();
+        ctx.font="700 11px ui-monospace, monospace";
+        const boxW=200,boxH=lines.length*15+10,bx=W-boxW-12,by=48;
+        ctx.fillStyle="rgba(5,7,11,.78)";ctx.fillRect(bx,by,boxW,boxH);
+        ctx.fillStyle="#a7f3d0";
+        lines.forEach((line,index)=>ctx.fillText(line,bx+8,by+18+index*15));
+        ctx.restore();
+      }
     };
     frame=requestAnimationFrame(draw);
     return ()=>{alive=false;if(frame!=null)cancelAnimationFrame(frame);};
