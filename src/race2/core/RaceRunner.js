@@ -16,6 +16,58 @@ export function runCanonicalSteps(state,steps=1,options={}){
   return advanceRaceState(state,{steps,...options});
 }
 
+// One fixed step is a pure function of the RaceState object: the same state
+// always yields the same next state and is never mutated. Live playback can
+// therefore compute steps ahead of time (see prefetchCanonicalSteps) and pick
+// them up later. Results are unchanged; only *when* the work is done moves,
+// so the UI thread never has to run many steps inside one frame.
+//
+// The cache is a single short chain: `head` and the states that follow it.
+// Consuming a step moves the head forward; anything else resets the chain, so
+// at most MAX_PREFETCH_STEPS states are ever retained.
+export const MAX_PREFETCH_STEPS=160;
+let prefetchChain={head:null,steps:[]};
+
+export function canonicalNextState(state){
+  const chain=prefetchChain;
+  if(state&&chain.head===state&&chain.steps.length){
+    const next=chain.steps.shift();
+    chain.head=next;
+    return next;
+  }
+  const next=runCanonicalSteps(state,1);
+  if(state&&chain.head===state)chain.head=next;
+  return next;
+}
+
+function stopsPrefetch(state){
+  if(!state||state.status==="finished")return true;
+  return String(state?.raceControlState?.mode||"GREEN").toUpperCase()==="RED_FLAG";
+}
+
+/**
+ * Computes up to `maxSteps` steps ahead of `state` into the step cache, until
+ * `deadlineMs` (performance.now()) passes. Returns how many steps are ready and
+ * whether the work is complete (target reached, race finished or red-flagged).
+ */
+export function prefetchCanonicalSteps(state,{maxSteps=0,deadlineMs=Infinity,now=()=>performance.now()}={}){
+  const limit=Math.min(MAX_PREFETCH_STEPS,Math.max(0,Math.floor(finite(maxSteps,0))));
+  if(!state)return {ready:0,complete:true};
+  if(prefetchChain.head!==state)prefetchChain={head:state,steps:[]};
+  const chain=prefetchChain;
+  while(chain.steps.length<limit){
+    const tail=chain.steps.length?chain.steps[chain.steps.length-1]:chain.head;
+    if(stopsPrefetch(tail))return {ready:chain.steps.length,complete:true};
+    if(now()>=deadlineMs)return {ready:chain.steps.length,complete:false};
+    chain.steps.push(runCanonicalSteps(tail,1));
+  }
+  return {ready:chain.steps.length,complete:true};
+}
+
+export function clearCanonicalPrefetch(){
+  prefetchChain={head:null,steps:[]};
+}
+
 /**
  * Stateful scheduler for UI/live execution. Wall-clock chunks are accumulated
  * and converted into canonical fixed steps. The remainder is retained so the
@@ -43,7 +95,9 @@ export function createLiveRaceRunner(initialState,{accumulatorMs=0,onStepDiagnos
         let redFlagActivated=false;
         for(let index=0;index<steps;index+=1){
           const beforeMode=String(state?.raceControlState?.mode||"GREEN").toUpperCase();
-          state=runCanonicalSteps(state,1,{onStepDiagnostic,diagnosticSampleEverySteps});
+          state=onStepDiagnostic
+            ?runCanonicalSteps(state,1,{onStepDiagnostic,diagnosticSampleEverySteps})
+            :canonicalNextState(state);
           consumed+=1;
           const afterMode=String(state?.raceControlState?.mode||"GREEN").toUpperCase();
           if(beforeMode!=="RED_FLAG"&&afterMode==="RED_FLAG"){
@@ -64,7 +118,11 @@ export function createLiveRaceRunner(initialState,{accumulatorMs=0,onStepDiagnos
       return state;
     },
     step(){
-      if(state&&state.status!=="finished")state=runCanonicalSteps(state,1,{onStepDiagnostic,diagnosticSampleEverySteps});
+      if(state&&state.status!=="finished"){
+        state=onStepDiagnostic
+          ?runCanonicalSteps(state,1,{onStepDiagnostic,diagnosticSampleEverySteps})
+          :canonicalNextState(state);
+      }
       return state;
     },
     queueCommand(command){

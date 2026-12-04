@@ -19,6 +19,7 @@ import {
   queueCanonicalRaceWeekendCommand,
   runCanonicalRaceWeekendBatch,
 } from "../runtime/RaceRuntime.js";
+import { scheduleCanonicalPrefetch } from "../runtime/RacePrefetchScheduler.js";
 
 export const CANONICAL_RACE_ENGINE_VERSION=RACE_WEEKEND_ENGINES.RW2;
 
@@ -33,7 +34,10 @@ export function raceWeekendUsesCanonicalRuntime(gs){
 
 export function advanceRaceWeekendElapsed(gs,{gp=null,elapsedMs=0,stepMs=null}={}){
   if(!raceWeekendUsesCanonicalRuntime(gs))return gs;
-  return advanceCanonicalRaceWeekendElapsed(gs,{gp,elapsedMs,stepMs});
+  const next=advanceCanonicalRaceWeekendElapsed(gs,{gp,elapsedMs,stepMs});
+  // Compute the next commit's steps between frames (browser only).
+  scheduleCanonicalPrefetch(next?.raceWeekendState?.canonical_race_runtime?.state,{elapsedMs});
+  return next;
 }
 
 export function autosimRaceWeekendBatch(gs,{gp=null,steps=250}={}){
