@@ -168,15 +168,15 @@ test("RW8.14J canonical checkpoint cadence follows simulation time instead of br
 });
 
 
-test("live race checkpoints are spaced in real time, except when the race finishes",()=>{
+test("live playback saves at the finish and at a red flag, not on a timer",()=>{
   const at=(ms)=>gameState({runtimeSnapshot:advanceCanonicalRaceRuntime(runtime(),ms)});
-  const a=at(4900),b=at(5100),c=at(9900),d=at(10100);
-  const options={minRealIntervalMs:15000};
-  assert.equal(raceWeekendCanonicalCheckpointDue(a,b,{...options,nowMs:1_000_000}),true);
-  assert.equal(raceWeekendCanonicalCheckpointDue(c,d,{...options,nowMs:1_003_000}),false,"race-time boundary 3 s later is skipped");
-  assert.equal(raceWeekendCanonicalCheckpointDue(c,d,{...options,nowMs:1_016_000}),true,"saved again once 15 s have passed");
-  const finished={...d,raceWeekendState:{...d.raceWeekendState,canonical_race_runtime:{...d.raceWeekendState.canonical_race_runtime,state:{...d.raceWeekendState.canonical_race_runtime.state,status:"finished"}}}};
-  assert.equal(raceWeekendCanonicalCheckpointDue(d,finished,{...options,nowMs:1_017_000}),true,"the finish is always saved");
+  const a=at(4900),b=at(5100);
+  assert.equal(raceWeekendCanonicalCheckpointDue(a,b),false,"a race-time boundary alone no longer saves");
+  const withState=(gs,patch)=>({...gs,raceWeekendState:{...gs.raceWeekendState,canonical_race_runtime:{...gs.raceWeekendState.canonical_race_runtime,state:{...gs.raceWeekendState.canonical_race_runtime.state,...patch}}}});
+  assert.equal(raceWeekendCanonicalCheckpointDue(b,withState(b,{status:"finished"})),true,"the finish is saved");
+  const red=withState(b,{raceControlState:{...(b.raceWeekendState.canonical_race_runtime.state.raceControlState||{}),mode:"RED_FLAG"}});
+  assert.equal(raceWeekendCanonicalCheckpointDue(b,red),true,"a red flag is saved");
+  assert.equal(raceWeekendCanonicalCheckpointDue(red,red),false,"only when it starts");
 });
 
 
