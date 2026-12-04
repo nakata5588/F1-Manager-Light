@@ -13,6 +13,11 @@ const MAX_SNAPSHOTS=12;
 const DELAY_INTERVALS=1.6;
 // Below this real-time error the clock is steered; beyond it, it jumps.
 const SNAP_REAL_MS=1200;
+// Lateral moves (lane changes when a battle starts or ends) can be ~2 m in a
+// single 0.1 s engine step. On screen they ease over a short real-time span
+// and never exceed a lane-change speed that grows gently with playback speed.
+const LATERAL_TAU_S=.14;
+const LATERAL_MAX_MS=6;
 
 const finite=(value,fallback=0)=>{
   if(value===null||value===undefined||value==="")return fallback;
@@ -51,6 +56,9 @@ export function createCarMotion(){
   let intervalSimMs=100; // smoothed sim time between consecutive snapshots
   let pseudoSimMs=0;     // fallback clock when snapshots carry no sim time
   let pseudoRealMs=null;
+  let lastDtRealMs=0;
+  let lateralSnap=true;
+  const shownLateral=new Map();
 
   function update(rows,{playbackRunning:running=false,playbackSpeed:speed=1,simTimeMs=null}={}){
     const now=performance.now();
@@ -73,6 +81,7 @@ export function createCarMotion(){
       // The race went backwards (restart, reload): start over.
       snapshots=[];
       renderSimMs=null;
+      lateralSnap=true;
     }
     if(latest&&Math.abs(simMs-latest.simMs)<=1){
       // Same race time (e.g. a command was queued): refresh the data only.
@@ -84,6 +93,7 @@ export function createCarMotion(){
           // A jump (fast-forward, autosim): show the new state straight away
           // instead of treating it as a normal update interval.
           renderSimMs=null;
+          lateralSnap=true;
         }else if(gap>0){
           intervalSimMs=intervalSimMs*.8+gap*.2;
         }
@@ -109,6 +119,7 @@ export function createCarMotion(){
     if(target==null)return;
     const dtReal=lastFrameRealMs==null?0:clamp(now-lastFrameRealMs,0,250);
     lastFrameRealMs=now;
+    lastDtRealMs=dtReal;
     if(renderSimMs==null){renderSimMs=target;return;}
     const errorRealMs=(target-renderSimMs)/playbackSpeed;
     if(Math.abs(errorRealMs)>SNAP_REAL_MS){renderSimMs=target;return;}
@@ -143,18 +154,30 @@ export function createCarMotion(){
     const span=b.simMs-a.simMs;
     const alpha=span>0?clamp((t-a.simMs)/span,0,1):1;
     const newest=snapshots.at(-1);
+    const dtS=lastDtRealMs/1000;
+    const ease=1-Math.exp(-dtS/LATERAL_TAU_S);
+    const maxStep=LATERAL_MAX_MS*Math.sqrt(Math.max(1,playbackSpeed))*dtS;
     for(const [id,latestCar] of newest.cars.entries()){
       const to=b.cars.get(id)||latestCar;
       const from=a.cars.get(id)||to;
+      const targetLateral=from.lateralOffsetM+(to.lateralOffsetM-from.lateralOffsetM)*alpha;
+      let lateral=shownLateral.get(id);
+      if(lateralSnap||lateral==null||!playbackRunning&&dtS===0){
+        lateral=targetLateral;
+      }else{
+        lateral+=clamp((targetLateral-lateral)*ease,-maxStep,maxStep);
+      }
+      shownLateral.set(id,lateral);
       out.set(id,{
         row:to.row,
         absoluteDistanceM:from.absoluteDistanceM+(to.absoluteDistanceM-from.absoluteDistanceM)*alpha,
-        lateralOffsetM:from.lateralOffsetM+(to.lateralOffsetM-from.lateralOffsetM)*alpha,
+        lateralOffsetM:lateral,
         from:from.row,
         to:to.row,
         alpha,
       });
     }
+    lateralSnap=false;
     return out;
   }
 

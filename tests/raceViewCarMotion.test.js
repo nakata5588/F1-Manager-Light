@@ -81,3 +81,29 @@ test("a restarted race starts over instead of interpolating backwards",()=>{
     performance.now=originalNow;
   }
 });
+
+test("a sudden sideways move in one engine step eases on screen",()=>{
+  const originalNow=performance.now.bind(performance);
+  let now=0;performance.now=()=>now;
+  try{
+    const motion=createCarMotion();
+    const shown=[];
+    let simMs=0;
+    for(let frame=0;frame<120;frame+=1){
+      now+=16.67;
+      if(frame%5===0){
+        simMs+=100;
+        // The engine moves the car 2 m sideways in a single step at 0.5 s.
+        const lateral=simMs>=500?2:0;
+        motion.update([{car_id:"c1",absolute_distance_m:simMs*0.06,lateral_offset_m:lateral}],{playbackRunning:true,playbackSpeed:1,simTimeMs:simMs});
+      }
+      shown.push(motion.sample(now).get("c1").lateralOffsetM);
+    }
+    const steps=shown.slice(1).map((value,index)=>Math.abs(value-shown[index]));
+    // Never more than ~0.12 m per 60 Hz frame (about 6 m/s), and it gets there.
+    assert.ok(Math.max(...steps)<=0.11,`largest step ${Math.max(...steps).toFixed(3)} m`);
+    assert.ok(Math.abs(shown.at(-1)-2)<0.01,`settles at 2 m (${shown.at(-1).toFixed(3)})`);
+  }finally{
+    performance.now=originalNow;
+  }
+});

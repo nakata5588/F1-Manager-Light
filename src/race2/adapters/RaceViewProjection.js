@@ -89,13 +89,32 @@ function raceViewTraffic(car){
   };
 }
 
+// The projection runs on every live commit while the race event log only
+// grows. Derived event data is extended incrementally when the new log starts
+// with the previous one (same event objects), and rebuilt otherwise.
+function sameEventPrefix(previous,next){
+  if(!Array.isArray(previous)||!Array.isArray(next)||next.length<previous.length)return false;
+  for(let index=0;index<previous.length;index+=1){
+    if(previous[index]!==next[index])return false;
+  }
+  return true;
+}
+
+let overtakeStartCache={events:null,starts:null};
+
 function overtakeStartEvents(state){
-  const starts=new Map();
-  for(const event of state?.events||[]){
+  const events=Array.isArray(state?.events)?state.events:[];
+  const cache=overtakeStartCache;
+  if(cache.events===events)return cache.starts;
+  const incremental=sameEventPrefix(cache.events,events);
+  const starts=incremental?new Map(cache.starts):new Map();
+  for(let index=incremental?cache.events.length:0;index<events.length;index+=1){
+    const event=events[index];
     if(String(event?.type||"")!=="overtake_started")continue;
     const attemptId=text(event?.payload?.attemptId);
     if(attemptId)starts.set(attemptId,event);
   }
+  overtakeStartCache={events,starts};
   return starts;
 }
 
@@ -236,6 +255,35 @@ function projectedEvent(event,index){
   };
 }
 
+let projectedEventsCache={events:null,projected:null};
+
+function projectedEvents(state){
+  const events=Array.isArray(state?.events)?state.events:[];
+  const cache=projectedEventsCache;
+  if(cache.events===events)return cache.projected;
+  const incremental=sameEventPrefix(cache.events,events);
+  const projected=incremental?cache.projected.slice():[];
+  for(let index=projected.length;index<events.length;index+=1){
+    projected.push(projectedEvent(events[index],index));
+  }
+  projectedEventsCache={events,projected};
+  return projected;
+}
+
+// Static track data (pit lane, width) is cloned once per source object so the
+// Race View receives the same object on every commit instead of a fresh copy.
+const staticTrackClones=new WeakMap();
+
+function clonedTrackData(source){
+  if(!source||typeof source!=="object")return null;
+  let clone=staticTrackClones.get(source);
+  if(!clone){
+    clone=structuredClone(source);
+    staticTrackClones.set(source,clone);
+  }
+  return clone;
+}
+
 export function projectRaceStateToRaceView(state){
   if(!state||typeof state!=="object")throw new TypeError("RaceState is required");
 
@@ -370,10 +418,8 @@ export function projectRaceStateToRaceView(state){
     canonical_time_ms:Math.max(0,finite(state?.simulationTimeMs,0)),
     track_length_m:lengthM,
     track_geometry:projectTrackGeometry(state?.track),
-    track_width:state?.track?.width?structuredClone(state.track.width):null,
-    pit_lane:state?.track?.pitLane
-      ?structuredClone(state.track.pitLane)
-      :null,
+    track_width:clonedTrackData(state?.track?.width),
+    pit_lane:clonedTrackData(state?.track?.pitLane),
     status:state?.status??"ready",
     current_lap:finite(leader?.lap,1),
     current_sector:finite(leader?.sector,1),
@@ -397,6 +443,6 @@ export function projectRaceStateToRaceView(state){
     })),
     classification,
     pit_states:pitStates,
-    events:(state?.events||[]).map(projectedEvent),
+    events:projectedEvents(state),
   };
 }
