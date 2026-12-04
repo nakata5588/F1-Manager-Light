@@ -102,13 +102,18 @@ export function racePhysicalPassContext(state,attacker,defender){
 }
 
 export function raceTrafficPairKey(a,b){
-  const ids=[String(a?.carId??a??""),String(b?.carId??b??"")].sort();
-  return ids.join("|");
+  // Same ordering as [a,b].sort() (UTF-16 code unit order) without allocating.
+  const idA=String(a?.carId??a??"");
+  const idB=String(b?.carId??b??"");
+  return idA<=idB?`${idA}|${idB}`:`${idB}|${idA}`;
 }
+
+const ACTIVE_BATTLE_PHASES=new Set(["approach","side_by_side"]);
+const NO_EXCLUDED_CARS=new Set();
 
 export function carsShareActiveBattle(a,b){
   if(!a||!b)return false;
-  const activePhases=new Set(["approach","side_by_side"]);
+  const activePhases=ACTIVE_BATTLE_PHASES;
   return (
     activePhases.has(String(a?.battle?.phase||"none"))&&
     activePhases.has(String(b?.battle?.phase||"none"))&&
@@ -124,7 +129,9 @@ export function nearestTrafficAhead(
 ){
   const excluded=excludedCarIds instanceof Set
     ?excludedCarIds
-    :new Set(excludedCarIds||[]);
+    :excludedCarIds==null
+      ?NO_EXCLUDED_CARS
+      :new Set(excludedCarIds);
   if(!isTrackTrafficCar(car))return null;
   const from=lapDistance(state,car);
   if(from==null)return null;
@@ -332,26 +339,32 @@ function withAbsoluteDistance(state,previous,car,absoluteDistanceM,{speedCapMs=n
   };
 }
 
-function currentCarById(state,id){
-  return (state?.cars||[]).find((car)=>String(car?.carId??"")===String(id??""))??null;
-}
-
 export function enforceRaceTrafficSpacing(
   state,
   proposedCars,
   {stepMs=100,iterations=4,bypassPairs=null}={}
 ){
   const bypass=bypassPairs instanceof Set?bypassPairs:new Set(bypassPairs||[]);
+  // Index of the pre-step cars by id (first occurrence, as Array#find).
+  const stateCarById=new Map();
+  for(const car of state?.cars||[]){
+    const id=String(car?.carId??"");
+    if(!stateCarById.has(id))stateCarById.set(id,car);
+  }
   const contexts=new Map(
     (state?.cars||[]).map((car)=>{
-      const excludedCarIds=new Set(
-        (state?.cars||[])
-          .filter((candidate)=>
-            candidate?.carId!==car?.carId&&
-            bypass.has(raceTrafficPairKey(car,candidate))
-          )
-          .map((candidate)=>String(candidate?.carId??""))
-      );
+      // No bypassed pairs (the common case): nothing can be excluded, so
+      // skip the all-pairs scan.
+      const excludedCarIds=bypass.size===0
+        ?NO_EXCLUDED_CARS
+        :new Set(
+          (state?.cars||[])
+            .filter((candidate)=>
+              candidate?.carId!==car?.carId&&
+              bypass.has(raceTrafficPairKey(car,candidate))
+            )
+            .map((candidate)=>String(candidate?.carId??""))
+        );
       return [
         car?.carId,
         raceTrafficContext(state,car,{
@@ -370,11 +383,11 @@ export function enforceRaceTrafficSpacing(
 
     for(let index=0;index<out.length;index+=1){
       const follower=out[index];
-      const previousFollower=currentCarById(state,follower?.carId);
+      const previousFollower=stateCarById.get(String(follower?.carId??""))??null;
       const context=contexts.get(follower?.carId);
       if(!previousFollower||!context?.aheadCarId||!isTrackTrafficCar(previousFollower))continue;
 
-      const previousAhead=currentCarById(state,context.aheadCarId);
+      const previousAhead=stateCarById.get(String(context.aheadCarId??""))??null;
       const ahead=byId.get(context.aheadCarId);
       if(!previousAhead||!ahead||ahead?.dnf||ahead?.status==="dnf")continue;
 
