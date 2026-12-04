@@ -15,6 +15,15 @@ import { ControlTower, InfoRail, driverNumber, shortName, teamName, teamVisualPa
 
 const MAX_PPM=14;
 const FOLLOW_PPM=6;
+// Closest follow zoom per playback speed. At high speed the camera eases out a
+// little: more of the track is visible and far fewer new tiles are needed per
+// second. The zoom the player chose is restored when playback slows down.
+function followZoomCap(playbackSpeed){
+  const speed=Number(playbackSpeed)||1;
+  if(speed>=16)return 3;
+  if(speed>=8)return 4;
+  return MAX_PPM;
+}
 const MARKER_BELOW_PX=10; // car length on screen below which markers replace sprites
 // Upper bound for the canvas backing store. High-DPI screens otherwise ask for
 // 8M+ pixels per frame, which is what makes large windows stutter.
@@ -192,7 +201,7 @@ function CanvasTrackViewport({
     :[];
   sceneRef.current={
     world,renderer,cars,trackLengthM,selectedDriverId:String(selectedDriverId||""),playerTeamId:String(playerTeamId||""),
-    garageByTeam,year,controlMode,yellowSectors,
+    garageByTeam,year,controlMode,yellowSectors,playbackSpeed:Math.max(.05,finite(playbackSpeed,1)),
   };
 
   const fitCamera=(W,H)=>{
@@ -221,6 +230,10 @@ function CanvasTrackViewport({
       }
       const scene=sceneRef.current;
       const cam=cameraRef.current;
+      // Real time since the previous frame: camera smoothing follows time,
+      // not frame count, so a late frame never makes the view lurch.
+      const dtS=cam.lastFrameAt==null?0:clamp((now-cam.lastFrameAt)/1000,0,.1);
+      cam.lastFrameAt=now;
       const fit=fitCamera(W,H);
       const minPpm=fit.ppm*.8;
       if(!cam.initialised){cam.cx=fit.cx;cam.cy=fit.cy;cam.initialised=true;}
@@ -228,14 +241,14 @@ function CanvasTrackViewport({
       // Positions for this frame.
       const samples=motionRef.current.sample(now);
       const poses=[];
-      let selectedPose=null,selectedRow=null;
+      let selectedPose=null,selectedRow=null,selectedSample=null;
       for(const [id,value] of samples.entries()){
         const row=value.row;
         if(row?.retired&&row?.retirement_trackside?.visible===false)continue;
         const pose=sampledCarPose(scene.world,value,scene.trackLengthM,scene.garageByTeam);
         if(!pose)continue;
         poses.push({id,row,pose});
-        if(scene.selectedDriverId&&String(row?.driver_id||"")===scene.selectedDriverId){selectedPose=pose;selectedRow=row;}
+        if(scene.selectedDriverId&&String(row?.driver_id||"")===scene.selectedDriverId){selectedPose=pose;selectedRow=row;selectedSample=value;}
       }
 
       // Camera.
@@ -243,20 +256,47 @@ function CanvasTrackViewport({
       if(cam.mode==="fit"){
         view={...fit};
       }else if(cam.mode==="follow"&&selectedPose){
+        // The camera is locked to the (already smooth) car position plus a
+        // look-ahead vector. Only the look-ahead eases, in real time, so the
+        // track scrolls exactly with the car and never shudders around it.
         const speed=finite(selectedRow?.speed_kmh,0);
-        const ahead=clamp(speed*.12,10,40);
-        const tx=selectedPose.x+Math.cos(selectedPose.heading)*ahead;
-        const ty=selectedPose.y+Math.sin(selectedPose.heading)*ahead;
-        // Ease towards the target so the camera never jerks.
-        const k=cam.followReady?.22:1;
-        cam.cx+=(tx-cam.cx)*k;cam.cy+=(ty-cam.cy)*k;cam.followReady=true;
+        const aheadM=clamp(speed*.12,10,40);
+        const hx=Math.cos(selectedPose.heading)*aheadM;
+        const hy=Math.sin(selectedPose.heading)*aheadM;
+        const followId=scene.selectedDriverId;
+        if(!cam.followReady){
+          cam.ax=hx;cam.ay=hy;
+          cam.offX=cam.cx-(selectedPose.x+hx);cam.offY=cam.cy-(selectedPose.y+hy);
+          cam.followId=followId;
+        }else{
+          const easeAhead=1-Math.exp(-dtS/.45);
+          cam.ax+=(hx-cam.ax)*easeAhead;cam.ay+=(hy-cam.ay)*easeAhead;
+        }
+        const tx=selectedPose.x+cam.ax,ty=selectedPose.y+cam.ay;
+        if(cam.followReady&&(
+          cam.followId!==followId||
+          Math.hypot(tx-finite(cam.prevTargetX,tx),ty-finite(cam.prevTargetY,ty))>150
+        )){
+          // Another car was selected (or the car jumped): glide over from
+          // where the camera is instead of cutting.
+          cam.offX=cam.cx-tx;cam.offY=cam.cy-ty;cam.followId=followId;
+        }
+        const easeOffset=Math.exp(-dtS/.3);
+        cam.offX=finite(cam.offX,0)*easeOffset;cam.offY=finite(cam.offY,0)*easeOffset;
+        cam.prevTargetX=tx;cam.prevTargetY=ty;
+        cam.cx=tx+cam.offX;cam.cy=ty+cam.offY;
+        cam.followReady=true;
         cam.ppm=clamp(cam.ppm,minPpm,MAX_PPM);
-        view={cx:cam.cx,cy:cam.cy,ppm:cam.ppm};
+        const zoomTarget=Math.max(minPpm,Math.min(cam.ppm,followZoomCap(scene.playbackSpeed)));
+        cam.followPpm=cam.followPpm==null
+          ?zoomTarget
+          :cam.followPpm*Math.pow(zoomTarget/cam.followPpm,1-Math.exp(-dtS/.6));
+        view={cx:cam.cx,cy:cam.cy,ppm:cam.followPpm};
       }else{
         cam.ppm=clamp(cam.ppm,minPpm,MAX_PPM);
         view={cx:cam.cx,cy:cam.cy,ppm:cam.ppm};
       }
-      if(cam.mode!=="follow")cam.followReady=false;
+      if(cam.mode!=="follow"){cam.followReady=false;cam.followPpm=null;}
 
       ctx.setTransform(dpr,0,0,dpr,0,0);
       scene.renderer.draw(ctx,view,W,H);
@@ -382,6 +422,20 @@ function CanvasTrackViewport({
         ctx.restore();
       }
       cam.lastView={...view,W,H};
+
+      // Prepare the road ahead of a followed car while the frame has time to
+      // spare, so fast playback never runs into unpainted tiles.
+      if(cam.mode==="follow"&&selectedSample&&performance.now()-drawStartedAt<8){
+        const speedMs=Math.max(20,finite(selectedRow?.speed_kmh,0)/3.6);
+        const horizonM=Math.min(1500,speedMs*scene.playbackSpeed*1.5+120);
+        const stepM=Math.max(40,Math.min(W,H)/ppm/2);
+        const centres=[];
+        for(let d=stepM;d<=horizonM;d+=stepM){
+          const ahead=worldPoseAtProgress(w,wrap01((selectedSample.absoluteDistanceM+d)/Math.max(1,scene.trackLengthM)),0);
+          centres.push({x:ahead.x+finite(cam.ax,0),y:ahead.y+finite(cam.ay,0)});
+        }
+        scene.renderer.warm(centres,{ppm,W,H,budgetMs:3});
+      }
 
       const perf=perfRef.current;
       const drawMs=performance.now()-drawStartedAt;
