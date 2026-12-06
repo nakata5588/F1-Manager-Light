@@ -12,6 +12,10 @@ import { raceResourcePerformance } from "./RaceResources.js";
 import { raceTeamOrderPaceMultiplier } from "./RaceTeamOrders.js";
 import { raceBattlePaceMultiplier } from "./RacePassingSimple.js";
 import { raceControlPaceMultiplier } from "./RaceControlLifecycle.js";
+import {
+  raceDriverFormMultiplier,
+  raceLaunchAccelerationMultiplier,
+} from "./RaceDriverForm.js";
 
 const finite=(value,fallback=0)=>{
   if(value===null||value===undefined||value==="")return fallback;
@@ -148,9 +152,13 @@ export function raceTargetSpeedProfile(state,car){
   const controlPaceMultiplier=raceControlPaceMultiplier(state?.raceControlState?.mode);
   const teamOrderPaceMultiplier=raceTeamOrderPaceMultiplier(state,car);
   const battlePaceMultiplier=raceBattlePaceMultiplier(state,car);
+  // Consistency, mistakes and wet skill. Neutralised under SC/VSC (the
+  // control multiplier then sets the pace).
+  const driverFormMultiplier=controlPaceMultiplier<1?1:raceDriverFormMultiplier(state,car);
   const targetSpeedKmh=Math.max(
     45,
     rawTargetSpeedKmh*
+      driverFormMultiplier*
       finite(resourcePerformance?.paceMultiplier,1)*
       damageMultiplier*
       controlPaceMultiplier*
@@ -167,6 +175,7 @@ export function raceTargetSpeedProfile(state,car){
     raceControlPaceMultiplier:round(controlPaceMultiplier,6),
     teamOrderPaceMultiplier:round(teamOrderPaceMultiplier,6),
     battlePaceMultiplier:round(battlePaceMultiplier,6),
+    driverFormMultiplier:round(driverFormMultiplier,6),
     cornerSeverity:round(currentSeverity,4),
     effectiveCornerSeverity:round(effectiveSeverity,4),
     lookaheadM:round(lookaheadM,3),
@@ -193,7 +202,9 @@ export function raceAccelerationForTarget(state,car,targetSpeedKmh){
   if(delta>0.05){
     const resourcePerformance=raceResourcePerformance(car,state);
     const baseAcceleration=(3.2+power*0.035)*
-      finite(resourcePerformance?.accelerationMultiplier,1);
+      finite(resourcePerformance?.accelerationMultiplier,1)*
+      raceLaunchAccelerationMultiplier(state,car);
+    if(baseAcceleration<=0)return 0;
     const remainingRatio=targetMs>0?clamp(delta/targetMs,0,1):0;
     const taper=clamp(remainingRatio*2.4,0.16,1);
     const capability=baseAcceleration*taper;

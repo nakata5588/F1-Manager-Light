@@ -92,6 +92,10 @@ function normalizedDrivers(gs,entries){
           raceIntelligence:finite(rating?.race_intelligence,60),
           aggression:finite(rating?.aggression??rating?.agression,null),
           tyreManagement:finite(rating?.tire_management,60),
+          consistency:finite(rating?.consistency,null),
+          wetSkill:finite(rating?.wet_skill,null),
+          startLaunch:finite(rating?.start_launch,null),
+          pressureHandling:finite(rating?.pressure_handling??rating?.mentality,null),
           teamOrderCompliance:teamOrderCompliance?cloneRaceContractValue({
             teammateId,
             probability:finite(teamOrderCompliance?.probability,1),
