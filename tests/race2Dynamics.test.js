@@ -143,7 +143,8 @@ test("RW8.3B braking starts before the corner through physical lookahead",()=>{
 
 test("RW8.3B canonical core accelerates from rest and persists speed telemetry",()=>{
   const state=runningState({power:82,race:80,chassis:78,driver:81});
-  const next=stepRaceState(state);
+  // The standing start holds the car for its reaction time at the lights.
+  const next=advanceRaceState(state,{steps:30});
   const car=next.cars[0];
 
   assert.ok(car.accelerationMs2>0);
