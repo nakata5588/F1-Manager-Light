@@ -4,7 +4,9 @@ import {hashSeed} from "../../core/random.js";
 import {
   nearestTrafficAhead,raceSlipstreamContext,raceTrafficPairKey,
   racePhysicalPassContext,RACE_TRAFFIC_HARD_GAP_M,
+  raceLaunchLanesSeparate,RACE_GRID_MERGE_DISTANCE_M,
 } from "./RaceTraffic.js";
+import {raceTrackWetness} from "./RaceResources.js";
 
 const n=(v,f=0)=>v===null||v===undefined||v===""?f:Number.isFinite(Number(v))?Number(v):f;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,n(v,a)));
@@ -55,6 +57,17 @@ export function initialBattleState(){return {
   lastCompletedOpponentCooldownUntilMs:0,positionPassPairStints:{},
 };}
 export function raceBattlePaceMultiplier(){return 1;}
+
+/** Chance that a side-by-side moment ends in contact (aggression, defence, wet). */
+export function raceBattleContactProbability(state,a,b){
+  const att=a?.performance?.driver||{},def=b?.performance?.driver||{};
+  const attackerAggression=Math.max(0,n(att.aggression,60)-50);
+  const defenderAggression=Math.max(0,n(def.aggression,60)-50);
+  const defenceSkill=n(def.defending,70);
+  const wetness=raceTrackWetness(state);
+  return clamp(0.002+attackerAggression*0.0004+defenderAggression*0.0002+
+    Math.max(0,70-defenceSkill)*0.0001+wetness*0.01,0.001,0.05);
+}
 
 function matchup(a,b){
   const ad=a?.performance?.driver||{},dd=b?.performance?.driver||{};
@@ -127,6 +140,8 @@ export function raceOvertakeOpportunityFactors(state,a,b,{
     strategy:strategyEdge*0.07,
     damage:clamp(damage/7,-1,1)*0.07,
     tow:clamp(towStrength,0,1)*0.12,
+    // Aggressive drivers commit to more moves; their risk is paid in contact.
+    aggression:clamp((n(att.aggression,60)-60)/20,-1,1)*0.05,
   };
   const difficulty=clamp(n(state?.track?.traits?.overtakingDifficulty,50),0,100);
   const probability=clamp((0.17+Object.values(contributions).reduce((sum,v)=>sum+v,0))*
@@ -329,6 +344,14 @@ function processExisting(state,proposed,stepMs,sectors){
       events.push(event("overtake_side_by_side",state,a,b,{
         attemptId:attempt,gapM:round(Math.max(0,-separation)),actualClosingMs:round(delta),
       }));
+      // One contact roll per wheel-to-wheel moment, never per step.
+      const contactRisk=raceBattleContactProbability(state,a,b);
+      const contactRoll=rand(state,"contact:"+attempt);
+      if(contactRoll<contactRisk){
+        events.push(event("contact",state,a,b,{
+          attemptId:attempt,probability:round(contactRisk),roll:round(contactRoll),
+        }));
+      }
     }
     bypass.add(pair);cars=set(set(cars,a),b);
   }
@@ -349,6 +372,8 @@ export function resolveSimpleRacePassing(state,proposedCars,{
       occupied.add(id(c));if(c?.battle?.opponentCarId)occupied.add(String(c.battle.opponentCarId));
     }
   }
+  const launch=launchBattles(state,cars,occupied,bypassPairs);
+  cars=launch.cars;events.push(...launch.events);
   const candidates=[...(state?.cars||[])].sort((a,b)=>
     n(b.absoluteDistanceM)-n(a.absoluteDistanceM)||id(a).localeCompare(id(b)));
   const now=n(state?.simulationTimeMs);
@@ -387,10 +412,53 @@ export function resolveSimpleRacePassing(state,proposedCars,{
   return {cars,events,bypassPairs};
 }
 
+// Standing start: two cars still alongside when the grid columns merge go
+// into a wheel-to-wheel battle instead of one braking into the other.
+function launchBattles(state,cars,occupied,bypassPairs){
+  const events=[];
+  if(n(state?.simulationTimeMs)>45000)return {cars,events};
+  const travel=c=>Math.max(0,n(c?.absoluteDistanceM)-n(c?.gridStartOffsetM));
+  const list=(state?.cars||[]).filter(active);
+  const now=n(state?.simulationTimeMs);
+  for(const behind of list){
+    if(occupied.has(id(behind)))continue;
+    for(const ahead of list){
+      if(id(ahead)===id(behind)||occupied.has(id(ahead))||occupied.has(id(behind)))continue;
+      if(!raceLaunchLanesSeparate(state,behind,ahead))continue;
+      const alongside=n(ahead.absoluteDistanceM)-n(behind.absoluteDistanceM);
+      if(alongside<0||alongside>=RACE_TRAFFIC_HARD_GAP_M)continue;
+      if(Math.max(travel(behind),travel(ahead))<RACE_GRID_MERGE_DISTANCE_M-40)continue;
+      let a=pick(cars,id(behind)),b=pick(cars,id(ahead));
+      if(!a||!b)continue;
+      const attempt=[state?.weekendKey||"race",state?.tick||0,"launch",id(a),id(b)].join(":");
+      const side=Math.sign(n(behind.gridLaneOffsetM))||1;
+      a=phase(a,b,"attacker","side_by_side",side,attempt,now,now+6000);
+      b=phase(b,a,"defender","side_by_side",-side,attempt,now,now+6000);
+      a={...a,battle:{...a.battle,startedTick:state?.tick}};
+      b={...b,battle:{...b.battle,startedTick:state?.tick}};
+      occupied.add(id(a));occupied.add(id(b));
+      events.push(event("overtake_started",state,a,b,{attemptId:attempt,passKind:"position",
+        relativeLapOffset:0,gapM:round(alongside),phase:"side_by_side",launch:true}));
+      events.push(event("overtake_side_by_side",state,a,b,{attemptId:attempt,
+        gapM:round(alongside),launch:true}));
+      const contactRisk=raceBattleContactProbability(state,a,b);
+      const contactRoll=rand(state,"contact:"+attempt);
+      if(contactRoll<contactRisk){
+        events.push(event("contact",state,a,b,{attemptId:attempt,
+          probability:round(contactRisk),roll:round(contactRoll),launch:true}));
+      }
+      bypassPairs.add(raceTrafficPairKey(a,b));
+      cars=set(set(cars,a),b);
+      break;
+    }
+  }
+  return {cars,events};
+}
+
 export const diagnoseRaceOvertakeGate=diagnoseSimplePassGate;
 export const resolveRaceOvertaking=resolveSimpleRacePassing;
 export const overtakeAttemptProbability=(state,a,b,options={})=>
   raceOvertakeOpportunityFactors(state,a,b,options).probability;
-export const battleContactProbability=()=>0;
+export const battleContactProbability=raceBattleContactProbability;
 export const completedBattlePairCoolingDown=cooling;
 export const raceBattlePerformanceMatchup=matchup;

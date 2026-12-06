@@ -56,6 +56,35 @@ export function gridLaunchLateralOffsetM(car,absoluteDistanceM){
   return round(initial*remaining,6);
 }
 
+function launchTravelM(car){
+  return Math.max(0,finite(car?.absoluteDistanceM,0)-finite(car?.gridStartOffsetM,0));
+}
+
+/**
+ * True while the car is still on its standing start: first lap, within the
+ * given distance of its grid slot, and no further from it than a launch from
+ * rest could have taken it by now (moved/restarted cars are not launching).
+ */
+export function raceOnStandingStart(state,car,maxTravelM=RACE_GRID_MERGE_DISTANCE_M){
+  if(finite(car?.completedLaps,0)>0)return false;
+  const travel=launchTravelM(car);
+  if(travel>=maxTravelM)return false;
+  const t=Math.max(0,finite(state?.simulationTimeMs,0))/1000;
+  if(t>20)return false;
+  return travel<=6*t*t+1;
+}
+
+/**
+ * Standing start: the two grid columns are separate lanes until they merge.
+ * A car only follows the car ahead in its own column, so a strong launch can
+ * gain places physically on the run to the first corner.
+ */
+export function raceLaunchLanesSeparate(state,a,b){
+  const laneA=finite(a?.gridLaneOffsetM,0),laneB=finite(b?.gridLaneOffsetM,0);
+  if(laneA===0||laneB===0||Math.sign(laneA)===Math.sign(laneB))return false;
+  return raceOnStandingStart(state,a)&&raceOnStandingStart(state,b);
+}
+
 function isTrackTrafficCar(car){
   if(!car||car?.dnf||car?.status==="dnf"||car?.status==="finished")return false;
   const pitStatus=String(car?.pitState?.status??"track");
@@ -141,6 +170,7 @@ export function nearestTrafficAhead(
     if(candidate?.carId===car?.carId||!isTrackTrafficCar(candidate))continue;
     if(excluded.has(String(candidate?.carId??"")))continue;
     if(ignoreBattleOpponent&&carsShareActiveBattle(car,candidate))continue;
+    if(raceLaunchLanesSeparate(state,car,candidate))continue;
     const to=lapDistance(state,candidate);
     if(to==null)continue;
     const gap=trackForwardGapM(state?.track,from,to);
