@@ -40,3 +40,21 @@ test("canonical archive F/DNF status codes are interpreted for qualifying and fi
   assert.ok(normal.race>dnq.race);
   assert.equal(dnq.historical_dnq_rate,100);
 });
+
+test("car strength follows the team's regular pair, not one-off or customer entries",()=>{
+  const rows=[];
+  for(let round=1;round<=12;round++){
+    rows.push({year:1980,raceId:`r${round}`,team_id:"wil",driver_id:"jones",positionOrder:1,grid:1,points:9,status:"Finished"});
+    rows.push({year:1980,raceId:`r${round}`,team_id:"wil",driver_id:"reutemann",positionOrder:3,grid:3,points:4,status:"Finished"});
+    rows.push({year:1980,raceId:`r${round}`,team_id:"lig",driver_id:"laffite",positionOrder:2,grid:2,points:6,status:"Finished"});
+    rows.push({year:1980,raceId:`r${round}`,team_id:"lig",driver_id:"pironi",positionOrder:4,grid:4,points:3,status:"Finished"});
+    for(let k=0;k<20;k++)rows.push({year:1980,raceId:`r${round}`,team_id:`x${k}`,driver_id:`x${k}`,positionOrder:5+k,grid:5+k,points:0,status:"Finished"});
+  }
+  // Four customer drivers, a few races each, at the back.
+  for(const [driver,races] of [["c1",3],["c2",3],["c3",2],["c4",1]]){
+    for(let round=1;round<=races;round++)rows.push({year:1980,raceId:`r${round}`,team_id:"wil",driver_id:driver,positionOrder:24,grid:24,points:0,status:"Finished"});
+  }
+  const baselines=materializeHistoricalCarBaselines(rows,1980);
+  const race=(team)=>baselines.find(r=>r.team_id===team).race;
+  assert.ok(race("wil")>race("lig"),`Williams ${race("wil")} vs Ligier ${race("lig")}`);
+});

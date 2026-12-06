@@ -55,3 +55,21 @@ test("year filter prevents future Results from changing the selected initial sea
   });
   assert.equal(rows[0].chassis_spec,70);
 });
+
+test("manual car specs keep their scale but follow the season's verified results order",()=>{
+  const manual=(team,level)=>({year:1980,team_id:team,chassis_spec:level+1,aero_spec:level-1,gearbox_spec:level,suspension_spec:level,brakes_spec:level,cooling_spec:level,reliability:0.8});
+  const verified=(team,race)=>({year:1980,team_id:team,race,qualifying:race,reliability:80,confidence:"medium",evidence_driver_count:2,source:"same_season_results_baseline_v1"});
+  const rows=materializeHistoricalSeasonCarStats({
+    year:1980,teamIds:["fer","wil","lig","osl","sha"],
+    explicitRows:[manual("fer",85),manual("wil",84),manual("lig",82),manual("osl",70),manual("sha",72)],
+    resultBaselines:[verified("fer",66),verified("wil",84),verified("lig",77),verified("osl",53)],
+  });
+  const level=(team)=>{const r=rows.find(x=>x.team_id===team);return (r.chassis_spec+r.aero_spec+r.gearbox_spec+r.suspension_spec+r.brakes_spec+r.cooling_spec)/6;};
+  assert.ok(level("wil")>level("lig")&&level("lig")>level("fer")&&level("fer")>level("osl"),"results order");
+  const r=rows.find(x=>x.team_id==="wil");
+  assert.equal(r.generation_source,"manual_specs_results_calibrated");
+  assert.equal(r.chassis_spec-r.aero_spec,2,"per-team spec shape is preserved");
+  assert.equal(rows.find(x=>x.team_id==="sha").generation_source,undefined,"teams without verified results keep manual specs");
+  const levels=["fer","wil","lig","osl"].map(level);
+  assert.ok(Math.max(...levels)-Math.min(...levels)<20,"keeps the manual era spread");
+});

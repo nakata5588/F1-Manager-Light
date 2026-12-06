@@ -51,8 +51,55 @@ function toSpecs(baseline,year){
   };
 }
 
+const SPEC_KEYS=["chassis_spec","aero_spec","gearbox_spec","suspension_spec","brakes_spec","cooling_spec"];
+
+function specMean(row){
+  const values=SPEC_KEYS.map(key=>num(row?.[key])).filter(Number.isFinite);
+  return values.length?values.reduce((a,b)=>a+b,0)/values.length:NaN;
+}
+
+function spread(values){
+  const mean=values.reduce((a,b)=>a+b,0)/values.length;
+  return {mean,sd:Math.sqrt(values.reduce((a,b)=>a+(b-mean)**2,0)/values.length)};
+}
+
 /**
- * Preserves exact-year manual specifications; otherwise uses verified
+ * Manual specifications keep their scale and their per-team shape (aero vs
+ * chassis etc.), but the overall level of each team is re-ordered to match
+ * the season's verified results. Hand-entered levels can be badly off
+ * (1980: Ferrari above Williams, while the 312T5 scored 8 points). Mapping the
+ * results ranking onto the manual distribution keeps the era's spread.
+ */
+export function calibrateManualCarSpecs(explicitRows,verifiedByTeam){
+  const pairs=explicitRows
+    .map(row=>({row,team:id(row),manual:specMean(row),result:num(verifiedByTeam.get(id(row))?.race)}))
+    .filter(p=>Number.isFinite(p.manual)&&Number.isFinite(p.result));
+  if(pairs.length<4)return new Map();
+  const manual=spread(pairs.map(p=>p.manual));
+  const result=spread(pairs.map(p=>p.result));
+  if(!(result.sd>0))return new Map();
+  const calibrated=new Map();
+  for(const p of pairs){
+    const target=manual.mean+(p.result-result.mean)*(manual.sd/result.sd);
+    const shift=target-p.manual;
+    const row={...p.row};
+    for(const key of SPEC_KEYS){
+      const value=num(row[key]);
+      if(Number.isFinite(value))row[key]=round1(clamp(value+shift));
+    }
+    row.generation_source="manual_specs_results_calibrated";
+    row.historical_baseline_source=verifiedByTeam.get(p.team)?.source??null;
+    row.historical_result_strength=verifiedByTeam.get(p.team)?.historical_result_strength??null;
+    row.manual_spec_level=round1(p.manual);
+    row.calibrated_spec_level=round1(target);
+    calibrated.set(p.team,row);
+  }
+  return calibrated;
+}
+
+/**
+ * Exact-year manual specifications are used, re-levelled to verified results
+ * when enough teams have both (see calibrateManualCarSpecs); otherwise verified
  * two-driver results, then an explicitly labelled precomputed Results proxy.
  * Previous-year tech rows are a last resort, never preferred to same-year evidence.
  */
@@ -65,11 +112,13 @@ export function materializeHistoricalSeasonCarStats({
   const verifiedByTeam=new Map(resultBaselines
     .filter(r=>num(r?.year)===yr&&r?.confidence==="medium"&&num(r?.evidence_driver_count,0)>=2)
     .map(r=>[id(r),r]));
+  const calibratedByTeam=calibrateManualCarSpecs([...explicitByTeam.values()],verifiedByTeam);
   const proxyByTeam=new Map(resultProxies
     .filter(r=>num(r?.year)===yr)
     .map(r=>[id(r),resultEvidence(r)]).filter(([,r])=>Boolean(r)));
   return [...new Set(teamIds.map(x=>String(x).trim()).filter(Boolean))]
     .map(team=>{
+      if(calibratedByTeam.has(team))return {...calibratedByTeam.get(team),team_id:team,year:yr};
       if(explicitByTeam.has(team))return {...explicitByTeam.get(team),team_id:team,year:yr};
       const evidence=verifiedByTeam.get(team)||proxyByTeam.get(team);
       if(evidence)return toSpecs(evidence,yr);

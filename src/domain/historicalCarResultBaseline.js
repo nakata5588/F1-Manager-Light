@@ -14,10 +14,17 @@ const mechanical=(r)=>r?.retirement_category==="mechanical"||/engine|gearbox|tra
 const isDnq=(r)=>historicalResultInfo(r).key==="dnq"||/dnpq|did not prequalify/i.test(statusOf(r))||r?.qualified===false;
 const isAccident=(r)=>/accident|collision|spin|crash/i.test(statusOf(r))||r?.retirement_category==="accident";
 const round1=(n)=>Number(n.toFixed(1));
+const weightedByRaces=(rows,key)=>{
+  const total=rows.reduce((sum,row)=>sum+Math.max(0,row.races||0),0);
+  if(total<=0)return mean(rows.map((row)=>row[key]));
+  return rows.reduce((sum,row)=>sum+row[key]*Math.max(0,row.races||0),0)/total;
+};
 
 /** Infer initial technical competitiveness from recorded outcomes, not driver ratings.
- * Each driver is first averaged per season, then each driver contributes equally
- * to the team. The algorithm never overwrites an explicit year-specific car stat.
+ * Each driver is first averaged per season; the team's two most regular
+ * drivers then set car pace in proportion to the races they drove.
+ * Explicit year-specific car stats are only re-levelled from these results
+ * (see calibrateManualCarSpecs), never replaced.
  * Ambiguous result rows are excluded, rather than guessing constructor=entrant.
  */
 export function materializeHistoricalCarBaselines(results,year,{teamIds=[]}={}){
@@ -74,10 +81,16 @@ export function materializeHistoricalCarBaselines(results,year,{teamIds=[]}={}){
       dnq:mean(items.map(x=>x.dnq)),
       races:items.length,
     }));
-    const pace=mean(avgDrivers.map(x=>x.pace));
-    const qualifying=mean(avgDrivers.map(x=>x.qualifying));
-    const mechanicalRate=mean(avgDrivers.map(x=>x.mechanical));
-    const dnqRate=mean(avgDrivers.map(x=>x.dnq));
+    // Car strength comes from the team's regular pair: the two drivers with
+    // the most races, weighted by races driven. Giving every driver an equal
+    // vote let one-off and customer-car entries outweigh the works cars
+    // (1980 Williams: Jones and Reutemann were 2 of 6 equal votes and the
+    // champion team ranked 8th).
+    const regular=[...avgDrivers].sort((a,b)=>b.races-a.races).slice(0,2);
+    const pace=weightedByRaces(regular,"pace");
+    const qualifying=weightedByRaces(regular,"qualifying");
+    const mechanicalRate=weightedByRaces(avgDrivers,"mechanical");
+    const dnqRate=weightedByRaces(avgDrivers,"dnq");
     // Bounded initial strength; not a fabricated engine/chassis part specification.
     const race=round1(clamp(42+pace*54,40,96));
     const q=round1(clamp(42+qualifying*54,40,96));
