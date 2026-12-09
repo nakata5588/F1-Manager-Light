@@ -9,7 +9,7 @@ import { advanceLivePitClock, advanceLiveRace, advanceLiveRaceSector, assessLive
 import { applyRedFlagDamageRepair, applyRedFlagRestartStrategy, applyRedFlagTyreChange } from "./RedFlagWorkEngine.js";
 import { driverCondition } from "../domain/driverRating.js";
 import { appendDriverMentalStateLog, applyMentalStateDeltaToCondition } from "../domain/driverMentalState.js";
-import { createWeekendWeatherState, observeWeekendWeatherSession } from "./WeekendWeatherEngine.js";
+import { createWeekendWeatherState, observeWeekendWeatherSession, weekendWeatherSession } from "./WeekendWeatherEngine.js";
 import {
   advancingDriverIds,
   buildQualifyingClassification,
@@ -23,6 +23,11 @@ import {
 } from "./QualifyingRulesEngine.js";
 import { lockRaceWeekendEngineVersion, raceWeekendEngineVersion } from "../race2/gateway/RaceWeekendGateway.js";
 import { RACE_WEEKEND_ENGINES } from "../race2/contracts/raceContracts.js";
+import {
+  HEADLESS_QUALIFYING_SESSION_ENABLED,
+  qualifyingRowsFromSession,
+  runQualifyingSessionHeadless,
+} from "../race2/session/QualifyingSessionEngine.js";
 import {
   canonicalRacePostRaceContext,
   projectCanonicalRaceStateToOfficialRows,
@@ -479,7 +484,30 @@ export function completePracticeSession(gs,{gp}={}){
   };
 }
 
-export function completeQualifyingSession(gs,{gp}={}){
+// RW2 weekends: qualifying times from a timed session on the race core —
+// the live session the player watched, or a headless run when enabled.
+function timedSessionQualifying(gs,simulated,{weekend,current,targetGp,eligibleDriverIds,liveSessionResults,headless}){
+  if(raceWeekendEngineVersion(weekend)!==RACE_WEEKEND_ENGINES.RW2||current.type==="prequalifying"){
+    return simulated;
+  }
+  let sessionRows=Array.isArray(liveSessionResults)&&liveSessionResults.length?liveSessionResults:null;
+  if(!sessionRows&&headless){
+    sessionRows=runQualifyingSessionHeadless(simulated.gameState,{
+      gp:targetGp,
+      eligibleDriverIds,
+      sessionWeather:weekendWeatherSession(simulated.gameState,current.id),
+      rule:weekend.qualifying_rule_snapshot||resolveQualifyingRules(gs,targetGp),
+      sessionIndex:Number(current.session_index)||1,
+      sessionId:`${weekend.key}-${current.id}`,
+    }).results;
+  }
+  if(!sessionRows)return simulated;
+  const qualifying=qualifyingRowsFromSession(simulated.qualifying,sessionRows);
+  if(qualifying===simulated.qualifying)return simulated;
+  return {...simulated,qualifying,model:"rw2_session",modelVersion:1,source:"rw2_timed_session"};
+}
+
+export function completeQualifyingSession(gs,{gp,liveSessionResults=null,headlessSession=HEADLESS_QUALIFYING_SESSION_ENABLED}={}){
   const weekend=gs?.raceWeekendState;
   if(!weekend||weekend.phase!=="qualifying")return gs;
   const current=currentQualifyingSession(weekend);
@@ -488,13 +516,13 @@ export function completeQualifyingSession(gs,{gp}={}){
   const roundIndex=Number(weekend.roundIndex)||0;
   const targetGp=targetGpForWeekend(weekend,gp);
   const eligibleDriverIds=qualifyingEntrantsForSession(weekend,current);
-  const simulated=simulateQualifyingSession(gs,{
+  const simulated=timedSessionQualifying(gs,simulateQualifyingSession(gs,{
     roundIndex,
     gp:targetGp,
     raceEntryOverride:gs?.raceEntryState,
     sessionKey:`${weekend.key}-${current.id}`,
     eligibleDriverIds,
-  });
+  }),{weekend,current,targetGp,eligibleDriverIds,liveSessionResults,headless:headlessSession});
 
   const sessionGameState=observeWeekendWeatherSession(
     applyQualifyingFatigue(simulated.gameState,simulated.qualifying,current.type),
@@ -507,6 +535,8 @@ export function completeQualifyingSession(gs,{gp}={}){
     team_id:teamForDriver(simulated.raceEntryState,driverIdOf(row)),
     performance:Number(row.performance||0),
     lap_time_ms:Number(row.lap_time_ms||0),
+    laps:row.laps??null,
+    best_sectors:row.best_sectors??null,
     wet_session:Boolean(row.wet_session),
     weather_state:row.weather_state??null,
     track_wetness:Number(row.track_wetness||0),
