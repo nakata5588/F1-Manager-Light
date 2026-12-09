@@ -5,6 +5,8 @@
 // is copied into raceWeekendState.qualifying_rule_snapshot and that snapshot is
 // authoritative for the rest of the event.
 
+import { historicalQualifyingFormat } from "../domain/qualifyingFormats.js";
+
 const clampISO=(iso)=>String(iso||"").slice(0,10);
 
 function parseISO(iso){
@@ -115,6 +117,9 @@ export function normalizeQualifyingRule(raw={}){
     strategy:normalizeStrategy(format),
     session_count:sessionCount,
     session_length:raw?.session_length??raw?.length??raw?.lenght??null,
+    session_lengths_min:Array.isArray(raw?.session_lengths_min)?raw.session_lengths_min.map(Number):null,
+    lap_allowance:asPositiveInt(raw?.lap_allowance??raw?.lap_limit,null),
+    single_lap:Boolean(raw?.single_lap),
     max_starters:maxStarters,
     max_entries:asPositiveInt(raw?.max_entries??raw?.entry_limit,null),
     team_entry_limits:teamEntryLimits,
@@ -171,13 +176,35 @@ function legacyDatabaseRule(gs,gp){
   };
 }
 
+/**
+ * Season data only defines some years (e.g. 1980). For a year outside the
+ * explicit rule's range, use the historical format of that era instead of
+ * carrying an older rule forward.
+ */
+function withHistoricalFormat(base,gs,gp){
+  const year=Number(base?.year??gs?.activeYear??gp?.year);
+  if(!Number.isFinite(year))return base;
+  const from=Number(base?.year_from);
+  const to=Number(base?.year_to);
+  const hasRule=Boolean(base?.rule_id||base?.strategy||base?.format);
+  const covered=hasRule&&
+    (!Number.isFinite(from)||year>=from)&&
+    (!Number.isFinite(to)||year<=to);
+  if(covered)return base;
+  return {
+    ...historicalQualifyingFormat(year),
+    event_overrides:(Array.isArray(base?.event_overrides)?base.event_overrides:[])
+      .filter((row)=>ruleAppliesInYear(row,year)),
+  };
+}
+
 export function resolveQualifyingRules(gs,gp={}){
   // The active Save World is authoritative. db* is consulted only to recover
   // a legacy save that predates RW3 and therefore has no live rule snapshot.
   const live=gs?.qualifyingRules&&typeof gs.qualifyingRules==="object"&&!Array.isArray(gs.qualifyingRules)
     ?gs.qualifyingRules
     :null;
-  const base=live||legacyDatabaseRule(gs,gp);
+  const base=withHistoricalFormat(live||legacyDatabaseRule(gs,gp),gs,gp);
   const eventOverrides=Array.isArray(base?.event_overrides)
     ?base.event_overrides
     :[];
@@ -222,7 +249,9 @@ export function buildWeekendSessions(ruleInput,gp={}){
     sessions.push({
       id:`qualifying_${index+1}`,
       type:"qualifying",
-      label:rule.session_count===1?"Qualifying":`Qualifying Session ${index+1}`,
+      label:rule.session_count===1
+        ?"Qualifying"
+        :rule.strategy==="knockout"?`Q${index+1}`:`Qualifying Session ${index+1}`,
       order:order++,
       session_index:index+1,
       dateISO:addDaysISO(raceDate,dayOffset),

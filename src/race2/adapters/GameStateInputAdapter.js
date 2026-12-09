@@ -1,7 +1,7 @@
 // src/race2/adapters/GameStateInputAdapter.js
 import { getSaveSeed } from "../../core/random.js";
 import { teamCarPerformance } from "../../domain/carPerformance.js";
-import { conditionModifierBreakdown, raceDriverScore } from "../../domain/driverPerformance.js";
+import { conditionModifierBreakdown, qualifyingDriverScore, raceDriverScore } from "../../domain/driverPerformance.js";
 import { driverDerivedRating, driverMistakePropensity } from "../../domain/driverDerivedRatings.js";
 import { driverPerformanceEntries } from "../../domain/driverForm.js";
 import { teamOrderComplianceProfile } from "../../domain/driverRelationshipConsequences.js";
@@ -85,6 +85,7 @@ function normalizedDrivers(gs,entries){
         availability:cloneRaceContractValue(gs?.driverAvailability?.[driverId]||null),
         performance:{
           raceScore:Number(raceDriverScore(rating,gs,driverId).toFixed(3)),
+          qualifyingScore:Number(qualifyingDriverScore(rating,gs,driverId).toFixed(3)),
           conditionModifier:Number(Number(condition?.total||0).toFixed(3)),
           overtaking:finite(driverDerivedRating(rating,"overtaking"),null),
           defending:finite(driverDerivedRating(rating,"defending"),null),
