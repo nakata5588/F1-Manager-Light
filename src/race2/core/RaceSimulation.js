@@ -80,7 +80,14 @@ function timeToDistanceS(speedMs,accelerationMs2,distanceM,maxTimeS){
   return candidates.length?Math.min(...candidates):maxTime;
 }
 
-function advanceCar(state,car,stepMs){
+// Timed sessions resolve interference themselves: no car ahead, no tow.
+const NO_TRAFFIC_CONTEXT=Object.freeze({
+  aheadCarId:null,gapM:null,hardGapM:null,desiredGapM:null,followRangeM:null,
+  speedCeilingMs:null,
+  slipstream:Object.freeze({active:false,aheadCarId:null,gapM:null,rangeM:null,strength:0,targetBonusKmh:0}),
+});
+
+function advanceCar(state,car,stepMs,{ignoreTraffic=false}={}){
   if(car?.dnf||car?.status==="dnf"||car?.status==="finished")return car;
   if(String(car?.pitState?.status??"track")!=="track")return car;
   const lengthM=positive(state?.track?.lengthM,0);
@@ -88,7 +95,7 @@ function advanceCar(state,car,stepMs){
 
   const dt=stepMs/1000;
   const dynamics=raceDynamicsForCar(state,car);
-  const trafficContext=raceTrafficContext(state,car,{
+  const trafficContext=ignoreTraffic?NO_TRAFFIC_CONTEXT:raceTrafficContext(state,car,{
     excludedCarIds:raceTeamOrderTrafficExclusions(state,car),
   });
   const speedMs=Math.max(0,finite(car?.speedMs,finite(car?.speedKmh,0)/3.6));
@@ -206,6 +213,14 @@ function advanceCar(state,car,stepMs){
     zoneType:finished?"finish":"sector",
     status:finished?"finished":"running",
   };
+}
+
+/**
+ * One car's physical step (dynamics, traffic ceiling, slipstream, motion).
+ * Shared with timed sessions so practice/qualifying use the race pace model.
+ */
+export function advanceRaceCar(state,car,stepMs,options={}){
+  return advanceCar(state,car,stepMs,options);
 }
 
 export function startRaceState(state){
