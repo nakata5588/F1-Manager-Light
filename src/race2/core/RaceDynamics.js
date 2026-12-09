@@ -23,7 +23,13 @@ const finite=(value,fallback=0)=>{
   return Number.isFinite(parsed)?parsed:fallback;
 };
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,finite(value,min)));
-const round=(value,digits=3)=>Number(finite(value,0).toFixed(digits));
+// Decimal rounding without string formatting (toFixed dominated step cost).
+const ROUND_SCALE=[1,10,100,1000,1e4,1e5,1e6,1e7,1e8,1e9];
+const roundTo=(value,digits)=>{
+  const scale=ROUND_SCALE[digits]??10**digits;
+  return Math.round(value*scale)/scale;
+};
+const round=(value,digits=3)=>roundTo(finite(value,0),digits);
 
 const ERA_STRAIGHT_SPEED_KMH=Object.freeze([
   [1950,275],
@@ -155,10 +161,14 @@ export function raceTargetSpeedProfile(state,car){
   // Consistency, mistakes and wet skill. Neutralised under SC/VSC (the
   // control multiplier then sets the pace).
   const driverFormMultiplier=controlPaceMultiplier<1?1:raceDriverFormMultiplier(state,car);
+  // Timed sessions only: run phase (out/in lap) and track evolution.
+  const sessionPaceMultiplier=clamp(finite(car?.sessionPaceMultiplier,1),0.5,1.05)*
+    clamp(finite(state?.session?.trackEvolution?.paceMultiplier,1),0.9,1.02);
   const targetSpeedKmh=Math.max(
     45,
     rawTargetSpeedKmh*
       driverFormMultiplier*
+      sessionPaceMultiplier*
       finite(resourcePerformance?.paceMultiplier,1)*
       damageMultiplier*
       controlPaceMultiplier*
