@@ -133,16 +133,21 @@ function useTrackWorld({view,trackId,year,teamPalettes}){
   },[trackId,year,lineKey,pitKey,lapM,widthM,teamsKey]);
 }
 
-function CanvasTrackViewport({
+// Track canvas on its own: also used by timed sessions (practice/qualifying)
+// with their own timing tower. `paletteCars` lists every car of the session
+// so team colours (and the track world) do not change as cars go in and out.
+export function CanvasTrackViewport({
   view,cars,trackLengthM,drivers,teams,teamBrands,selectedDriverId,onSelectDriver,year,trackId,playbackRunning,playbackSpeed,playerTeamId,
+  paletteCars=null,
 }){
+  const paletteSource=paletteCars||cars;
   const teamPalettes=useMemo(()=>{
-    const ids=[...new Set((cars||[]).map((car)=>String(car?.team_id||"")).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+    const ids=[...new Set((paletteSource||[]).map((car)=>String(car?.team_id||"")).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
     return ids.map((id)=>{
       const palette=teamVisualPalette(teamBrands,id,year,teamName(teams,id));
       return {id,color:palette.primary,secondary:palette.secondary,accent:palette.accent};
     });
-  },[cars,teamBrands,teams,year]);
+  },[paletteSource,teamBrands,teams,year]);
   const world=useTrackWorld({view,trackId,year,teamPalettes});
   const renderer=useMemo(()=>world?new TrackTileRenderer(world,{minTrackPx:5}):null,[world]);
   useEffect(()=>()=>renderer?.dispose(),[renderer]);
