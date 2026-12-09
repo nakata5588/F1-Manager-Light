@@ -839,6 +839,7 @@ export function materializeSeasonPack(globalData,yearInput){
     inheritedRows:exactOrLatestTeamRows(normalizedCarStats,year,teamIds),
     resultBaselines:g.historicalCarResultBaselines||[],
     resultProxies:(g.carCompetitiveness||[]).map(normalizeTeamRow).filter(Boolean),
+    teamEngines,
   });
   const sponsorsContracts=activeContractRows(g.sponsorsContracts,year)
     .map(normalizeTeamRow).filter(Boolean)
