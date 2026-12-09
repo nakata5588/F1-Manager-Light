@@ -73,3 +73,21 @@ test("manual car specs keep their scale but follow the season's verified results
   const levels=["fer","wil","lig","osl"].map(level);
   assert.ok(Math.max(...levels)-Math.min(...levels)<20,"keeps the manual era spread");
 });
+
+test("with engine power, the whole car is levelled to results and the engine keeps its power",()=>{
+  const manual=(team,level)=>({year:1980,team_id:team,chassis_spec:level,aero_spec:level,gearbox_spec:level,suspension_spec:level,brakes_spec:level,cooling_spec:level,reliability:0.8});
+  const verified=(team,race)=>({year:1980,team_id:team,race,qualifying:race,reliability:80,confidence:"medium",evidence_driver_count:2,source:"same_season_results_baseline_v1"});
+  const teams=["fer","wil","lig","bra"];
+  const rows=materializeHistoricalSeasonCarStats({
+    year:1980,teamIds:teams,
+    explicitRows:[manual("fer",80),manual("wil",80),manual("lig",78),manual("bra",77)],
+    resultBaselines:[verified("fer",70),verified("wil",84),verified("lig",80),verified("bra",78)],
+    teamEngines:[{team_id:"fer",power:91},{team_id:"wil",power:80},{team_id:"lig",power:81},{team_id:"bra",power:80}],
+  });
+  const spec=(team)=>rows.find((row)=>row.team_id===team).chassis_spec;
+  const total=(team,power)=>spec(team)*0.64+power*0.28;
+  assert.ok(total("wil",80)>total("lig",81)&&total("lig",81)>total("bra",80)&&total("bra",80)>total("fer",91),
+    "whole-car level (specs + engine) follows the results order");
+  assert.ok(spec("wil")-spec("fer")>6,"the strong-engine car pays for it in the chassis");
+  assert.equal(rows.find((row)=>row.team_id==="fer").generation_source,"manual_specs_engine_results_calibrated");
+});

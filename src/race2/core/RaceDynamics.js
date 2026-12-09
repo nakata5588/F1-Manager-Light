@@ -104,7 +104,7 @@ export function raceTargetSpeedProfile(state,car){
   const chassis=performanceScore(car,"chassis",70);
   const driver=driverRaceScore(car);
 
-  const straightScore=power*0.55+race*0.30+driver*0.15;
+  const straightScore=power*0.30+race*0.55+driver*0.15;
   const straightFactor=clamp(0.90+straightScore*0.00135,0.90,1.04);
   // Era and actual car/driver performance set the free straight speed.
   // Corner severity and braking distance — not a track-specific magic cap —
@@ -211,7 +211,8 @@ export function raceAccelerationForTarget(state,car,targetSpeedKmh){
 
   if(delta>0.05){
     const resourcePerformance=raceResourcePerformance(car,state);
-    const baseAcceleration=(3.2+power*0.035)*
+    // Traction out of corners needs the chassis as well as the engine.
+    const baseAcceleration=(3.2+power*0.02+chassis*0.015)*
       finite(resourcePerformance?.accelerationMultiplier,1)*
       raceLaunchAccelerationMultiplier(state,car);
     if(baseAcceleration<=0)return 0;

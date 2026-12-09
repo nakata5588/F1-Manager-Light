@@ -63,16 +63,44 @@ function spread(values){
   return {mean,sd:Math.sqrt(values.reduce((a,b)=>a+(b-mean)**2,0)/values.length)};
 }
 
+// Engine power as the car rating reads it (carPerformance.teamCarPerformance).
+export function engineRatingPower(engine){
+  if(!engine)return NaN;
+  const power=num(engine?.power??engine?.engine_power??engine?.Ovrl??engine?.overall);
+  const integration=num(engine?.chassis_integration);
+  if(!Number.isFinite(power))return NaN;
+  return Number.isFinite(integration)?power*0.82+integration*0.18:power;
+}
+// Race rating weights (carPerformance): the specs move chassis (0.52), brakes
+// (0.06) and suspension (0.06) together; engine power counts 0.28.
+const SPEC_RACE_WEIGHT=0.64;
+const POWER_RACE_WEIGHT=0.28;
+
 /**
  * Manual specifications keep their scale and their per-team shape (aero vs
  * chassis etc.), but the overall level of each team is re-ordered to match
  * the season's verified results. Hand-entered levels can be badly off
  * (1980: Ferrari above Williams, while the 312T5 scored 8 points). Mapping the
  * results ranking onto the manual distribution keeps the era's spread.
+ *
+ * With engine power per team, the whole car (specs + engine) is levelled:
+ * the engine keeps its real power and the specs absorb the difference, so a
+ * strong engine in a poor chassis (Ferrari 1980) stays fast on the straights
+ * but no longer ranks the car near the front.
  */
-export function calibrateManualCarSpecs(explicitRows,verifiedByTeam){
+export function calibrateManualCarSpecs(explicitRows,verifiedByTeam,enginePowerByTeam=null){
+  const powerOf=(team)=>{
+    const value=num(enginePowerByTeam?.get?.(team));
+    return Number.isFinite(value)?value:null;
+  };
+  const withEngine=Boolean(enginePowerByTeam)&&explicitRows.every((row)=>powerOf(id(row))!=null);
+  const level=(row)=>{
+    const specs=specMean(row);
+    if(!withEngine)return specs;
+    return specs*SPEC_RACE_WEIGHT+powerOf(id(row))*POWER_RACE_WEIGHT;
+  };
   const pairs=explicitRows
-    .map(row=>({row,team:id(row),manual:specMean(row),result:num(verifiedByTeam.get(id(row))?.race)}))
+    .map(row=>({row,team:id(row),specs:specMean(row),manual:level(row),result:num(verifiedByTeam.get(id(row))?.race)}))
     .filter(p=>Number.isFinite(p.manual)&&Number.isFinite(p.result));
   if(pairs.length<4)return new Map();
   const manual=spread(pairs.map(p=>p.manual));
@@ -81,17 +109,18 @@ export function calibrateManualCarSpecs(explicitRows,verifiedByTeam){
   const calibrated=new Map();
   for(const p of pairs){
     const target=manual.mean+(p.result-result.mean)*(manual.sd/result.sd);
-    const shift=target-p.manual;
+    const shift=(target-p.manual)/(withEngine?SPEC_RACE_WEIGHT:1);
     const row={...p.row};
     for(const key of SPEC_KEYS){
       const value=num(row[key]);
       if(Number.isFinite(value))row[key]=round1(clamp(value+shift));
     }
-    row.generation_source="manual_specs_results_calibrated";
+    row.generation_source=withEngine?"manual_specs_engine_results_calibrated":"manual_specs_results_calibrated";
     row.historical_baseline_source=verifiedByTeam.get(p.team)?.source??null;
     row.historical_result_strength=verifiedByTeam.get(p.team)?.historical_result_strength??null;
-    row.manual_spec_level=round1(p.manual);
-    row.calibrated_spec_level=round1(target);
+    row.manual_spec_level=round1(p.specs);
+    row.calibrated_spec_level=round1(p.specs+shift);
+    if(withEngine)row.calibration_engine_power=round1(powerOf(p.team));
     calibrated.set(p.team,row);
   }
   return calibrated;
@@ -105,6 +134,7 @@ export function calibrateManualCarSpecs(explicitRows,verifiedByTeam){
  */
 export function materializeHistoricalSeasonCarStats({
   year,teamIds=[],explicitRows=[],inheritedRows=[],resultBaselines=[],resultProxies=[],
+  teamEngines=null,
 }={}){
   const yr=Number(year);
   const explicitByTeam=new Map(explicitRows.filter(r=>num(r?.year??r?.season_year)===yr).map(r=>[id(r),r]));
@@ -112,7 +142,10 @@ export function materializeHistoricalSeasonCarStats({
   const verifiedByTeam=new Map(resultBaselines
     .filter(r=>num(r?.year)===yr&&r?.confidence==="medium"&&num(r?.evidence_driver_count,0)>=2)
     .map(r=>[id(r),r]));
-  const calibratedByTeam=calibrateManualCarSpecs([...explicitByTeam.values()],verifiedByTeam);
+  const enginePowerByTeam=Array.isArray(teamEngines)&&teamEngines.length
+    ?new Map(teamEngines.map((row)=>[id(row),engineRatingPower(row)]).filter(([,power])=>Number.isFinite(power)))
+    :null;
+  const calibratedByTeam=calibrateManualCarSpecs([...explicitByTeam.values()],verifiedByTeam,enginePowerByTeam);
   const proxyByTeam=new Map(resultProxies
     .filter(r=>num(r?.year)===yr)
     .map(r=>[id(r),resultEvidence(r)]).filter(([,r])=>Boolean(r)));
