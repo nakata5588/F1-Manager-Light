@@ -4,6 +4,10 @@ import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useGame } from "../state/GameStore.js";
 import { GrandPrixFlag } from "../components/entity/GrandPrixFlag.jsx";
 
+// Live qualifying (RW2): shown under the weekend page while a qualifying
+// session is open; it renders nothing in any other phase.
+const LiveQualifyingSession=React.lazy(()=>import("../components/session/LiveQualifyingSession.jsx"));
+
 function formatGameDate(iso){
   if(!iso)return "—";
   const [year,month,day]=String(iso).slice(0,10).split("-").map(Number);
@@ -94,6 +98,11 @@ export default function RaceWeekendLayout(){
     </header>
     <main className="min-h-[calc(100vh-2.5rem)] bg-[#080b11]">
       <Outlet/>
+      {location.pathname.toLowerCase().startsWith("/raceweekend")&&weekend?.phase==="qualifying"?<div className="px-2 pb-4 md:px-3">
+        <React.Suspense fallback={null}>
+          <LiveQualifyingSession/>
+        </React.Suspense>
+      </div>:null}
     </main>
   </div>;
 }
