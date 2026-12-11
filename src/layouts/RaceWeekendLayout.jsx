@@ -1,11 +1,12 @@
 // src/layouts/RaceWeekendLayout.jsx
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useGame } from "../state/GameStore.js";
 import { GrandPrixFlag } from "../components/entity/GrandPrixFlag.jsx";
 
-// Live practice and qualifying (RW2): shown under the weekend page while the
-// session is open; they render nothing in any other phase.
+// Live practice and qualifying (RW2). While a live session is open the track
+// view comes first and fills the screen; the weekend page (programmes, rules,
+// quick simulation) folds away underneath it.
 const LiveQualifyingSession=React.lazy(()=>import("../components/session/LiveQualifyingSession.jsx"));
 const LivePracticeSession=React.lazy(()=>import("../components/session/LivePracticeSession.jsx"));
 
@@ -28,10 +29,19 @@ export default function RaceWeekendLayout(){
   const [busy,setBusy]=useState(false);
   const [saveLabel,setSaveLabel]=useState("Save Game");
   const [controlsOpen,setControlsOpen]=useState(false);
+  const [liveActive,setLiveActive]=useState(false);
+  const [pageOpen,setPageOpen]=useState(false);
 
   const dateLabel=useMemo(()=>formatGameDate(gameState?.currentDateISO),[gameState?.currentDateISO]);
   const weekend=gameState?.raceWeekendState||null;
   const gp=(gameState?.calendar||[])[Number(weekend?.roundIndex)||0]||{};
+  const liveSlot=location.pathname.toLowerCase().startsWith("/raceweekend")
+    &&["practice","qualifying"].includes(weekend?.phase);
+  const trackFirst=liveSlot&&liveActive;
+  useEffect(()=>{
+    if(!liveSlot)setLiveActive(false);
+    setPageOpen(false);
+  },[liveSlot,weekend?.phase,weekend?.active_session_id]);
 
   const runAdvance=async()=>{
     if(busy)return;
@@ -98,12 +108,23 @@ export default function RaceWeekendLayout(){
       </div>:null}
     </header>
     <main className="min-h-[calc(100vh-2.5rem)] bg-[#080b11]">
-      <Outlet/>
-      {location.pathname.toLowerCase().startsWith("/raceweekend")&&["practice","qualifying"].includes(weekend?.phase)?<div className="px-2 pb-4 md:px-3">
+      {liveSlot?<div className={trackFirst?"px-2 pt-2 md:px-3":"px-2 md:px-3"}>
         <React.Suspense fallback={null}>
-          {weekend?.phase==="practice"?<LivePracticeSession/>:<LiveQualifyingSession/>}
+          {weekend?.phase==="practice"
+            ?<LivePracticeSession onActive={setLiveActive}/>
+            :<LiveQualifyingSession onActive={setLiveActive}/>}
         </React.Suspense>
       </div>:null}
+      {trackFirst?<div className="px-2 pt-2 md:px-3">
+        <button type="button" aria-expanded={pageOpen} onClick={()=>setPageOpen((value)=>!value)}
+          className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-[#11161f] px-3 py-1.5 text-[11px] font-semibold text-slate-300 hover:bg-white/[0.06]">
+          <span>Weekend page · programmes, rules, results and quick simulation</span>
+          <span className="text-slate-500">{pageOpen?"Hide ▴":"Show ▾"}</span>
+        </button>
+      </div>:null}
+      <div className={trackFirst&&!pageOpen?"hidden":""}>
+        <Outlet/>
+      </div>
     </main>
   </div>;
 }
