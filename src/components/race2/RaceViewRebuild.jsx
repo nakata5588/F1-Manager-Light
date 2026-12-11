@@ -921,14 +921,17 @@ export default function RaceViewRebuild(props){
     try{window.localStorage.setItem(RENDERER_STORAGE_KEY,value);}catch{/* storage unavailable */}
   };
   const fallback=<div className="flex h-[calc(100vh-145px)] min-h-[650px] items-center justify-center rounded-lg border border-white/10 bg-[#080d13] text-sm text-slate-500">Loading race view…</div>;
+  const switcher=<>
+    <span className="ml-1 px-1 text-[8px] font-black uppercase tracking-[0.12em] text-slate-500">View</span>
+    <button type="button" onClick={()=>choose("painted")} className={"rounded px-2 py-0.5 text-[9px] font-black "+(renderer==="painted"?"bg-amber-300 text-black":"text-slate-300")}>NEW</button>
+    <button type="button" onClick={()=>choose("classic")} className={"rounded px-2 py-0.5 text-[9px] font-black "+(renderer==="classic"?"bg-white text-black":"text-slate-300")}>CLASSIC</button>
+  </>;
+  // The painted view carries the switch in its camera bar; the classic view
+  // keeps it floating at the bottom.
   return <div className="relative">
-    <div className="absolute bottom-2 right-[316px] z-50 hidden items-center gap-1 rounded border border-white/15 bg-black/70 p-1 lg:flex">
-      <span className="px-1 text-[8px] font-black uppercase tracking-[0.12em] text-slate-500">View</span>
-      <button type="button" onClick={()=>choose("painted")} className={"rounded px-2 py-0.5 text-[9px] font-black "+(renderer==="painted"?"bg-amber-300 text-black":"text-slate-300")}>NEW</button>
-      <button type="button" onClick={()=>choose("classic")} className={"rounded px-2 py-0.5 text-[9px] font-black "+(renderer==="classic"?"bg-white text-black":"text-slate-300")}>CLASSIC</button>
-    </div>
+    {renderer==="painted"?null:<div className="absolute bottom-2 right-[316px] z-50 hidden items-center gap-1 rounded border border-white/15 bg-black/70 p-1 lg:flex">{switcher}</div>}
     {renderer==="painted"
-      ?<Suspense fallback={fallback}><RaceViewCanvas {...props}/></Suspense>
+      ?<Suspense fallback={fallback}><RaceViewCanvas {...props} rendererSwitch={switcher}/></Suspense>
       :<RaceViewClassic {...props}/>}
   </div>;
 }
