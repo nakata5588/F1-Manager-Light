@@ -10,6 +10,7 @@ import { hashSeed } from "../../core/random.js";
 import { RACE_PACE_MODES } from "../../domain/raceTyreModel.js";
 import { CAR_DAMAGE_COMPONENTS } from "../../engine/CarDamageEngine.js";
 import { nextReachablePitLap } from "./RacePitStrategy.js";
+import { RACE_BATTLE_MODES, RACE_ENGINE_MODES } from "./RaceDriverModes.js";
 import { RACE_TEAM_ORDER_MAX_DURATION_MS, RACE_TEAM_ORDER_YIELD_PACE_MULTIPLIER } from "./RaceTeamOrders.js";
 
 const finite=(value,fallback=null)=>{
@@ -99,8 +100,23 @@ function normalizedPayload(state,car,type,raw={}){
     };
   }
 
+  if(type===RACE_COMMAND_TYPES.ENGINE){
+    const engineMode=text(payload?.engineMode??payload?.engine_mode??payload?.mode).toLowerCase();
+    if(!Object.hasOwn(RACE_ENGINE_MODES,engineMode))return null;
+    return {engineMode};
+  }
+
+  if(type===RACE_COMMAND_TYPES.OVERTAKE){
+    const battleMode=text(payload?.battleMode??payload?.battle_mode??payload?.mode).toLowerCase();
+    if(!Object.hasOwn(RACE_BATTLE_MODES,battleMode))return null;
+    return {battleMode};
+  }
+
   if(type===RACE_COMMAND_TYPES.TEAM_ORDER){
     const order=text(payload?.teamOrder??payload?.team_order??payload?.order).toLowerCase();
+    // Hold position / release: the whole team stops (or resumes) racing
+    // each other. No team-mate position checks are needed.
+    if(order==="hold"||order==="release")return {order};
     const teammateDriverId=text(payload?.teammateId??payload?.teammate_id);
     if(order!=="yield"||!teammateDriverId||teammateDriverId===text(car?.driverId))return null;
 
@@ -169,6 +185,8 @@ export function normalizeRaceCommand(state,raw={}){
     RACE_COMMAND_TYPES.PACE,
     RACE_COMMAND_TYPES.PIT,
     RACE_COMMAND_TYPES.TEAM_ORDER,
+    RACE_COMMAND_TYPES.ENGINE,
+    RACE_COMMAND_TYPES.OVERTAKE,
   ].includes(type))return null;
 
   const payload=normalizedPayload(state,car,type,raw);
@@ -240,6 +258,42 @@ export function cancelRaceCommand(state,{id=null,driverId=null,type=null}={}){
     if(matches)removed.push(row);
     return !matches;
   });
+  // A pit call is applied one tick after it is given, so it is normally no
+  // longer queued. Until the car turns into the pit lane the call is undone
+  // and the strategy it replaced comes back.
+  let cars=state?.cars||[];
+  const revertedPitCalls=[];
+  if(!wantedId&&(!wantedType||wantedType===RACE_COMMAND_TYPES.PIT)){
+    cars=cars.map((car)=>{
+      if(wantedDriver&&text(car?.driverId)!==wantedDriver)return car;
+      const strategy=car?.resources?.strategy||{};
+      if(text(strategy?.pitPlan)!=="command"||car?.pitState?.active||!strategy?.commandPitPrevious)return car;
+      const previous=strategy.commandPitPrevious;
+      revertedPitCalls.push({
+        driverId:car?.driverId,
+        teamId:car?.teamId,
+        type:RACE_COMMAND_TYPES.PIT,
+        payload:{plannedStopLap:strategy?.plannedStopLap??null},
+      });
+      const {commandPitPrevious:_drop,...rest}=strategy;
+      return {
+        ...car,
+        resources:{
+          ...(car?.resources||{}),
+          strategy:{
+            ...rest,
+            pitPlan:previous.pitPlan,
+            plannedStopLap:previous.plannedStopLap,
+            nextTyreId:previous.nextTyreId,
+            tyreChangeRequested:previous.tyreChangeRequested,
+            refuelRequested:previous.refuelRequested,
+            repairComponentsRequested:previous.repairComponentsRequested,
+          },
+        },
+      };
+    });
+    removed.push(...revertedPitCalls);
+  }
   if(!removed.length)return state;
 
   const startSequence=Math.max(1,Math.floor(finite(state?.nextEventSequence,1)));
@@ -249,12 +303,15 @@ export function cancelRaceCommand(state,{id=null,driverId=null,type=null}={}){
     return {
       id:`${state?.weekendKey??"race"}:${sequence}`,
       sequence,
-      ...event("command_cancelled",state,car,command,{reason:"player_cancelled"}),
+      ...event("command_cancelled",state,car,command,{
+        reason:revertedPitCalls.includes(command)?"pit_call_withdrawn":"player_cancelled",
+      }),
     };
   });
 
   return {
     ...state,
+    cars:revertedPitCalls.length?cars:state.cars,
     commandQueue:next.map((row)=>({...row})),
     events:[...(state?.events||[]),...cancelledEvents],
     nextEventSequence:startSequence+cancelledEvents.length,
@@ -317,6 +374,16 @@ function applyPit(state,car,command){
         ...(car?.resources||{}),
         strategy:{
           ...(car?.resources?.strategy||{}),
+          commandPitPrevious:text(car?.resources?.strategy?.pitPlan)==="command"
+            ?car?.resources?.strategy?.commandPitPrevious??null
+            :{
+              pitPlan:car?.resources?.strategy?.pitPlan??"adaptive",
+              plannedStopLap:car?.resources?.strategy?.plannedStopLap??null,
+              nextTyreId:car?.resources?.strategy?.nextTyreId??null,
+              tyreChangeRequested:car?.resources?.strategy?.tyreChangeRequested??null,
+              refuelRequested:Boolean(car?.resources?.strategy?.refuelRequested),
+              repairComponentsRequested:car?.resources?.strategy?.repairComponentsRequested??[],
+            },
           nextTyreId:tyreChange?tyreId:car?.resources?.strategy?.nextTyreId??null,
           tyreChangeRequested:tyreChange,
           refuelRequested,
@@ -336,8 +403,32 @@ function applyPit(state,car,command){
   };
 }
 
+function applyEngineMode(car,command){
+  const engineMode=text(command?.payload?.engineMode).toLowerCase();
+  if(!Object.hasOwn(RACE_ENGINE_MODES,engineMode))return null;
+  return {
+    car:{...car,resources:{...(car?.resources||{}),engineMode}},
+    payload:{engineMode},
+  };
+}
+
+function applyBattleMode(car,command){
+  const battleMode=text(command?.payload?.battleMode).toLowerCase();
+  if(!Object.hasOwn(RACE_BATTLE_MODES,battleMode))return null;
+  return {
+    car:{...car,commands:{...(car?.commands||{}),battleMode}},
+    payload:{battleMode},
+  };
+}
+
 function applyTeamOrder(state,car,command){
   const payload=command?.payload||{};
+  if(payload?.order==="hold"||payload?.order==="release"){
+    return {
+      car:{...car,commands:{...(car?.commands||{}),holdPosition:payload.order==="hold"}},
+      payload:{order:payload.order},
+    };
+  }
   const teammate=carForDriver(state,payload?.teammateDriverId);
   if(
     String(payload?.order||"")!=="yield"||
@@ -430,7 +521,11 @@ export function applyDueRaceCommands(state){
         ?applyPit(state,car,command)
         :command.type===RACE_COMMAND_TYPES.TEAM_ORDER
           ?applyTeamOrder({...state,cars},car,command)
-          :null;
+          :command.type===RACE_COMMAND_TYPES.ENGINE
+            ?applyEngineMode(car,command)
+            :command.type===RACE_COMMAND_TYPES.OVERTAKE
+              ?applyBattleMode(car,command)
+              :null;
 
     if(!applied){
       events.push(event("command_ignored",state,car,command,{reason:"not_applicable"}));

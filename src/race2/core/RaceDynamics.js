@@ -12,6 +12,7 @@ import { raceResourcePerformance } from "./RaceResources.js";
 import { raceTeamOrderPaceMultiplier } from "./RaceTeamOrders.js";
 import { raceBattlePaceMultiplier } from "./RacePassingSimple.js";
 import { raceControlPaceMultiplier } from "./RaceControlLifecycle.js";
+import { raceEngineModeOf } from "./RaceDriverModes.js";
 import {
   raceDriverFormMultiplier,
   raceLaunchAccelerationMultiplier,
@@ -109,7 +110,9 @@ export function raceTargetSpeedProfile(state,car){
   // Era and actual car/driver performance set the free straight speed.
   // Corner severity and braking distance — not a track-specific magic cap —
   // determine how much of it is physically reachable on a given circuit.
-  const straightTarget=eraStraightSpeedKmh(state?.track?.year)*straightFactor;
+  // Engine mode moves top speed only (straights), not cornering.
+  const straightTarget=eraStraightSpeedKmh(state?.track?.year)*straightFactor*
+    raceEngineModeOf(car).straightMultiplier;
 
   const handlingScore=chassis*0.55+race*0.20+driver*0.25;
   // Hairpin circuits may require lower retained corner speed than the former
