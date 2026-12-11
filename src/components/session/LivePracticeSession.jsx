@@ -53,9 +53,9 @@ export function livePracticeAvailable(weekend){
   return Boolean(weekend&&weekend.phase==="practice"&&raceWeekendEngineVersion(weekend)===RACE_WEEKEND_ENGINES.RW2);
 }
 
-function Meter({label,value,tone}){
+function Meter({label,title,value,tone}){
   const pct=Math.max(0,Math.min(100,finite(value,0)));
-  return <div>
+  return <div title={title}>
     <div className="flex justify-between text-[9px] uppercase tracking-[0.1em] text-slate-500"><span>{label}</span><span className="font-mono text-slate-300">{Math.round(pct)}</span></div>
     <div className="mt-0.5 h-1.5 overflow-hidden rounded bg-white/10"><div className={"h-full "+tone} style={{width:`${pct}%`}}/></div>
   </div>;
@@ -74,13 +74,13 @@ function PracticeCarPanel({car,record,year,drivers,running,programme,onProgramme
       </div>
       <div className="text-right text-[11px] text-slate-400">
         <div>Best <span className="font-mono text-slate-100">{formatLap(car.bestLapMs)}</span></div>
-        <div>{record?.laps||0} laps · {record?.runs?.length||0} runs</div>
+        <div>{finite(car?.session?.timedLaps,0)} timed laps · {record?.runs?.length||0} runs</div>
       </div>
     </div>
     <div className="mt-2 grid grid-cols-3 gap-2">
-      <Meter label="Setup knowledge" value={record?.knowledge} tone="bg-violet-400"/>
-      <Meter label="Race knowledge" value={record?.raceKnowledge} tone="bg-emerald-400"/>
-      <Meter label="Confidence" value={record?.confidence} tone="bg-amber-300"/>
+      <Meter label="Setup" title="Setup knowledge: how close the engineer's proposals get" value={record?.knowledge} tone="bg-violet-400"/>
+      <Meter label="Race runs" title="Race knowledge from long runs: how much of the setup gain holds in the race" value={record?.raceKnowledge} tone="bg-emerald-400"/>
+      <Meter label="Confidence" title="Driver confidence in the car: steadier, fewer mistakes" value={record?.confidence} tone="bg-amber-300"/>
     </div>
     <div className="mt-2 grid grid-cols-2 gap-1">
       {Object.values(PRACTICE_RUN_PROGRAMMES).map((row)=><button key={row.id} type="button" disabled={!inGarage}
@@ -123,7 +123,7 @@ function PracticeCarPanel({car,record,year,drivers,running,programme,onProgramme
   </div>;
 }
 
-export default function LivePracticeSession(){
+export default function LivePracticeSession({onActive=null}){
   const gs=useGame((s)=>s.gameState);
   const weekend=gs?.raceWeekendState;
   const available=livePracticeAvailable(weekend);
@@ -290,6 +290,12 @@ export default function LivePracticeSession(){
     const ids=new Set((snapshot.cars||[]).filter(onTrack).map((car)=>String(car.carId)));
     return {...projected,classification:projected.classification.filter((row)=>ids.has(String(row?.car_id)))};
   },[snapshot]);
+  // Tell the weekend layout whether the live session is on screen.
+  const active=available&&!error;
+  useEffect(()=>{
+    onActive?.(active);
+    return ()=>onActive?.(false);
+  },[active,onActive]);
   const paletteKey=(snapshot?.cars||[]).map((car)=>car.teamId).join("|");
   const paletteCars=useMemo(()=>paletteKey.split("|").filter(Boolean).map((team_id)=>({team_id})),[paletteKey]);
 
@@ -306,7 +312,7 @@ export default function LivePracticeSession(){
   const sessionBest=finite(session.sessionBestLapMs,null);
   const selectedDriverId=(snapshot.cars||[]).find((car)=>car.carId===selectedCarId)?.driverId||"";
 
-  return <div className="mt-4 overflow-hidden rounded-xl border border-cyan-400/20 bg-[#0b1017]">
+  return <div className="overflow-hidden rounded-xl border border-cyan-400/20 bg-[#0b1017]">
     <div className="flex flex-wrap items-center gap-3 border-b border-white/10 px-3 py-2">
       <div>
         <div className="text-[9px] font-black uppercase tracking-[0.18em] text-cyan-300">Live practice</div>
@@ -332,8 +338,8 @@ export default function LivePracticeSession(){
         {finished?"Finish practice":"End practice now"}
       </button>
     </div>
-    <div className="grid min-h-[680px] lg:grid-cols-[400px_minmax(0,1fr)_260px]">
-      <div className="max-h-[760px] overflow-y-auto border-r border-white/10 p-2">
+    <div className="grid lg:h-[calc(100vh-8.5rem)] lg:min-h-[600px] lg:grid-cols-[400px_minmax(0,1fr)_260px]">
+      <div className="min-h-0 overflow-y-auto border-r border-white/10 p-2">
         <div className="grid gap-2">
           {playerCars.map((car)=><PracticeCarPanel key={car.carId} car={car} record={records[car.carId]} year={year}
             drivers={drivers} running={running} programme={programmes[car.carId]||"setup"}
@@ -350,7 +356,7 @@ export default function LivePracticeSession(){
             playbackSpeed={simulating?60:speed} playerTeamId={playerTeamId}/>}
         </Suspense>
       </div>
-      <div className="max-h-[760px] overflow-y-auto border-l border-white/10">
+      <div className="max-h-[480px] min-h-0 overflow-y-auto border-l border-white/10 lg:max-h-none">
         <table className="w-full text-[11px]">
           <thead className="sticky top-0 bg-[#0b1017] text-[9px] uppercase tracking-[0.12em] text-slate-500">
             <tr><th className="px-1.5 py-1 text-left">P</th><th className="px-1.5 py-1 text-left">Driver</th><th className="px-1.5 py-1 text-right">Best</th><th className="px-1 py-1 text-right">Laps</th></tr>
