@@ -11,7 +11,9 @@ import { TrackTileRenderer } from "../../raceview/tileRenderer.js";
 import { carSprite } from "../../raceview/carSprites.js";
 import { carKey, createCarMotion } from "../../raceview/carMotion.js";
 import { trackSceneryForPackage } from "../../data/trackScenery.js";
-import { ControlTower, InfoRail, driverNumber, shortName, teamName, teamVisualPalette } from "../race2/RaceViewRebuild.jsx";
+import { driverName, driverNumber, shortName, teamName, teamVisualPalette } from "../race2/RaceViewRebuild.jsx";
+import { HudConditions, HudTower, SessionHud, TyreDot, formatLap } from "../session/hud/SessionHud.jsx";
+import { RaceDriverCard } from "../session/hud/RaceDriverCard.jsx";
 
 const MAX_PPM=14;
 const FOLLOW_PPM=6;
@@ -133,12 +135,63 @@ function useTrackWorld({view,trackId,year,teamPalettes}){
   },[trackId,year,lineKey,pitKey,lapM,widthM,teamsKey]);
 }
 
+// Battle camera: cars closer than this (metres along the lap) are a battle.
+const BATTLE_RANGE_M=90;
+// Auto director: how long one shot lasts (real seconds).
+const DIRECTOR_SHOT_S=8;
+
+// On-track cars in lap order, for the battle camera and the auto director.
+function trackOrder(poses,samples,trackLengthM){
+  const L=Math.max(1,trackLengthM);
+  const rows=[];
+  for(const entry of poses){
+    const row=entry.row;
+    if(row?.retired||row?.pit_state?.active)continue;
+    const sample=samples.get(entry.id);
+    const d=((finite(sample?.absoluteDistanceM,0)%L)+L)%L;
+    rows.push({...entry,driverId:String(row?.driver_id||""),d,speed:finite(row?.speed_kmh,0)/3.6});
+  }
+  rows.sort((a,b)=>a.d-b.d);
+  return rows;
+}
+
+// Closest pair of cars on track; player cars and the front of the field
+// count as closer so the camera prefers the battles that matter.
+function bestBattle(order,{playerTeamId,trackLengthM}){
+  if(order.length<2)return null;
+  const L=Math.max(1,trackLengthM);
+  let best=null;
+  for(let index=0;index<order.length;index+=1){
+    const back=order[index];
+    const front=order[(index+1)%order.length];
+    if(front===back)continue;
+    const gap=((front.d-back.d)%L+L)%L;
+    if(gap>BATTLE_RANGE_M)continue;
+    const mine=[back,front].some((car)=>String(car.row?.team_id||"")===playerTeamId);
+    const top=Math.min(finite(back.row?.position,99),finite(front.row?.position,99));
+    const score=gap-(mine?25:0)-(top<=5?10:0);
+    if(!best||score<best.score)best={ids:[front.driverId,back.driverId],gap,score};
+  }
+  return best;
+}
+
 // Track canvas on its own: also used by timed sessions (practice/qualifying)
 // with their own timing tower. `paletteCars` lists every car of the session
 // so team colours (and the track world) do not change as cars go in and out.
+//
+// HUD options: `chrome=false` hides the built-in badges and camera buttons
+// (the HUD draws its own and drives the camera through `cameraApiRef`);
+// `fitInsets` keeps the fitted track clear of overlay panels; `labelMode` is
+// auto / all / mine / none; `minimap` places the mini-map.
 export function CanvasTrackViewport({
   view,cars,trackLengthM,drivers,teams,teamBrands,selectedDriverId,onSelectDriver,year,trackId,playbackRunning,playbackSpeed,playerTeamId,
   paletteCars=null,
+  chrome=true,
+  cameraApiRef=null,
+  onCameraModeChange=null,
+  fitInsets=null,
+  labelMode="auto",
+  minimap=null,
 }){
   const paletteSource=paletteCars||cars;
   const teamPalettes=useMemo(()=>{
@@ -207,12 +260,21 @@ export function CanvasTrackViewport({
   sceneRef.current={
     world,renderer,cars,trackLengthM,selectedDriverId:String(selectedDriverId||""),playerTeamId:String(playerTeamId||""),
     garageByTeam,year,controlMode,yellowSectors,playbackSpeed:Math.max(.05,finite(playbackSpeed,1)),
+    insets:{left:0,right:0,top:0,bottom:0,...(fitInsets||{})},
+    labelMode:String(labelMode||"auto"),
+    minimap:minimap||{corner:"bottom-left",offset:12},
   };
 
+  // Fit the track into the part of the canvas not covered by HUD panels.
   const fitCamera=(W,H)=>{
     const b=world.trackBounds;
-    const ppm=Math.min(W/(b.maxX-b.minX),H/(b.maxY-b.minY));
-    return {cx:(b.minX+b.maxX)/2,cy:(b.minY+b.maxY)/2,ppm};
+    const inset=sceneRef.current.insets;
+    const l=Math.min(W*.4,finite(inset.left,0)),r=Math.min(W*.4,finite(inset.right,0));
+    const t=Math.min(H*.4,finite(inset.top,0)),bt=Math.min(H*.4,finite(inset.bottom,0));
+    const aw=Math.max(80,W-l-r),ah=Math.max(80,H-t-bt);
+    const ppm=Math.min(aw/(b.maxX-b.minX),ah/(b.maxY-b.minY))*.96;
+    const sx=l+aw/2,sy=t+ah/2;
+    return {cx:(b.minX+b.maxX)/2-(sx-W/2)/ppm,cy:(b.minY+b.maxY)/2-(sy-H/2)/ppm,ppm};
   };
 
   useEffect(()=>{
@@ -237,7 +299,8 @@ export function CanvasTrackViewport({
       const cam=cameraRef.current;
       // Real time since the previous frame: camera smoothing follows time,
       // not frame count, so a late frame never makes the view lurch.
-      const dtS=cam.lastFrameAt==null?0:clamp((now-cam.lastFrameAt)/1000,0,.1);
+      // Capped at half a second so a slow machine still catches up quickly.
+      const dtS=cam.lastFrameAt==null?0:clamp((now-cam.lastFrameAt)/1000,0,.5);
       cam.lastFrameAt=now;
       const fit=fitCamera(W,H);
       const minPpm=fit.ppm*.8;
@@ -256,52 +319,119 @@ export function CanvasTrackViewport({
         if(scene.selectedDriverId&&String(row?.driver_id||"")===scene.selectedDriverId){selectedPose=pose;selectedRow=row;selectedSample=value;}
       }
 
-      // Camera.
+      // Camera targets: the selected car (follow), the closest battle, or
+      // whatever the auto director is showing.
+      let targets=null;
+      let caption=null;
+      if(cam.mode==="follow"&&selectedPose){
+        targets=[{pose:selectedPose,row:selectedRow}];
+      }else if(cam.mode==="battle"||cam.mode==="auto"){
+        const order=trackOrder(poses,samples,scene.trackLengthM);
+        const byId=new Map(order.map((car)=>[car.driverId,car]));
+        const nowS=now/1000;
+        if(cam.mode==="battle"){
+          const kept=cam.battleIds&&cam.battleIds.every((id)=>byId.has(id))
+            ?Math.hypot(byId.get(cam.battleIds[0]).pose.x-byId.get(cam.battleIds[1]).pose.x,byId.get(cam.battleIds[0]).pose.y-byId.get(cam.battleIds[1]).pose.y)
+            :Infinity;
+          if(kept>BATTLE_RANGE_M*1.6||nowS>finite(cam.battleUntil,0)){
+            const battle=bestBattle(order,{playerTeamId:scene.playerTeamId,trackLengthM:scene.trackLengthM});
+            if(battle&&(kept>BATTLE_RANGE_M*1.6||battle.ids.join()!==String(cam.battleIds))){cam.battleIds=battle.ids;}
+            else if(!battle&&kept>BATTLE_RANGE_M*1.6)cam.battleIds=null;
+            cam.battleUntil=nowS+4;
+          }
+          const ids=cam.battleIds||[];
+          targets=ids.map((id)=>byId.get(id)).filter(Boolean);
+          caption=targets.length===2
+            ?`BATTLE · ${(staticsRef.current.get(targets[0].id)||{}).code||"?"} – ${(staticsRef.current.get(targets[1].id)||{}).code||"?"}`
+            :"BATTLE · no cars close together";
+        }else{
+          const director=cam.director||(cam.director={shot:null,until:0,turn:0});
+          const valid=director.shot&&director.shot.ids.every((id)=>byId.has(id));
+          if(!valid||nowS>director.until){
+            const battle=bestBattle(order,{playerTeamId:scene.playerTeamId,trackLengthM:scene.trackLengthM});
+            const mine=order.filter((car)=>String(car.row?.team_id||"")===scene.playerTeamId);
+            director.turn+=1;
+            if(battle&&battle.gap<40&&director.turn%3!==0){
+              director.shot={kind:"battle",ids:battle.ids};
+            }else if(mine.length){
+              director.shot={kind:"car",ids:[mine[director.turn%mine.length].driverId]};
+            }else if(battle){
+              director.shot={kind:"battle",ids:battle.ids};
+            }else if(order.length){
+              const leader=order.slice().sort((a,b)=>finite(a.row?.position,99)-finite(b.row?.position,99))[0];
+              director.shot={kind:"car",ids:[leader.driverId]};
+            }else director.shot=null;
+            director.until=nowS+DIRECTOR_SHOT_S;
+          }
+          targets=(director.shot?.ids||[]).map((id)=>byId.get(id)).filter(Boolean);
+          const codes=targets.map((car)=>(staticsRef.current.get(car.id)||{}).code||"?");
+          caption=director.shot?.kind==="battle"&&codes.length===2?`AUTO · battle ${codes[0]} – ${codes[1]}`:codes.length?`AUTO · ${codes[0]}`:"AUTO";
+        }
+      }
+
+      const shotIds=new Set((targets||[]).map((target)=>String(target.row?.driver_id||"")));
       let view;
       if(cam.mode==="fit"){
         view={...fit};
-      }else if(cam.mode==="follow"&&selectedPose){
-        // The camera is locked to the (already smooth) car position plus a
-        // look-ahead vector. Only the look-ahead eases, in real time, so the
-        // track scrolls exactly with the car and never shudders around it.
-        const speed=finite(selectedRow?.speed_kmh,0);
-        const aheadM=clamp(speed*.12,10,40);
-        const hx=Math.cos(selectedPose.heading)*aheadM;
-        const hy=Math.sin(selectedPose.heading)*aheadM;
-        const followId=scene.selectedDriverId;
+      }else if(targets&&targets.length){
+        // The camera is locked to the (already smooth) target position plus
+        // a look-ahead for a single car. Only the look-ahead and the glide
+        // after a target change ease, in real time, so the track scrolls
+        // exactly with the cars and never shudders around them.
+        let tx=0,ty=0;
+        for(const target of targets){tx+=target.pose.x;ty+=target.pose.y;}
+        tx/=targets.length;ty/=targets.length;
+        let hx=0,hy=0;
+        if(targets.length===1){
+          const speed=finite(targets[0].row?.speed_kmh,0);
+          const aheadM=clamp(speed*.12,10,40);
+          hx=Math.cos(targets[0].pose.heading)*aheadM;
+          hy=Math.sin(targets[0].pose.heading)*aheadM;
+        }
+        const targetKey=targets.map((target)=>String(target.row?.driver_id||"")).join("|");
         if(!cam.followReady){
           cam.ax=hx;cam.ay=hy;
-          cam.offX=cam.cx-(selectedPose.x+hx);cam.offY=cam.cy-(selectedPose.y+hy);
-          cam.followId=followId;
+          cam.offX=cam.cx-(tx+hx);cam.offY=cam.cy-(ty+hy);
+          cam.followId=targetKey;
         }else{
           const easeAhead=1-Math.exp(-dtS/.45);
           cam.ax+=(hx-cam.ax)*easeAhead;cam.ay+=(hy-cam.ay)*easeAhead;
         }
-        const tx=selectedPose.x+cam.ax,ty=selectedPose.y+cam.ay;
+        const fx=tx+cam.ax,fy=ty+cam.ay;
         if(cam.followReady&&(
-          cam.followId!==followId||
-          Math.hypot(tx-finite(cam.prevTargetX,tx),ty-finite(cam.prevTargetY,ty))>150
+          cam.followId!==targetKey||
+          Math.hypot(fx-finite(cam.prevTargetX,fx),fy-finite(cam.prevTargetY,fy))>150
         )){
-          // Another car was selected (or the car jumped): glide over from
-          // where the camera is instead of cutting.
-          cam.offX=cam.cx-tx;cam.offY=cam.cy-ty;cam.followId=followId;
+          // Another target: glide over from where the camera is instead of cutting.
+          cam.offX=cam.cx-fx;cam.offY=cam.cy-fy;cam.followId=targetKey;
         }
-        const easeOffset=Math.exp(-dtS/.3);
+        const easeOffset=Math.exp(-dtS/(cam.mode==="follow"?.3:.7));
         cam.offX=finite(cam.offX,0)*easeOffset;cam.offY=finite(cam.offY,0)*easeOffset;
-        cam.prevTargetX=tx;cam.prevTargetY=ty;
-        cam.cx=tx+cam.offX;cam.cy=ty+cam.offY;
+        cam.prevTargetX=fx;cam.prevTargetY=fy;
+        cam.cx=fx+cam.offX;cam.cy=fy+cam.offY;
         cam.followReady=true;
         cam.ppm=clamp(cam.ppm,minPpm,MAX_PPM);
-        const zoomTarget=Math.max(minPpm,Math.min(cam.ppm,followZoomCap(scene.playbackSpeed)));
+        let zoomTarget;
+        if(targets.length>1){
+          // Keep both cars in shot with room around them.
+          const spread=Math.max(25,Math.hypot(targets[0].pose.x-targets[1].pose.x,targets[0].pose.y-targets[1].pose.y));
+          zoomTarget=clamp(Math.min(W,H)*.42/spread*finite(cam.zoomBias,1),minPpm,MAX_PPM*.7);
+        }else zoomTarget=cam.mode==="follow"?cam.ppm:FOLLOW_PPM*finite(cam.zoomBias,1);
+        zoomTarget=Math.max(minPpm,Math.min(zoomTarget,followZoomCap(scene.playbackSpeed)));
         cam.followPpm=cam.followPpm==null
           ?zoomTarget
           :cam.followPpm*Math.pow(zoomTarget/cam.followPpm,1-Math.exp(-dtS/.6));
         view={cx:cam.cx,cy:cam.cy,ppm:cam.followPpm};
+      }else if(cam.mode==="battle"||cam.mode==="auto"){
+        // Nothing to show yet: hold the fitted view.
+        cam.followReady=false;cam.followPpm=null;
+        view={...fit};
       }else{
         cam.ppm=clamp(cam.ppm,minPpm,MAX_PPM);
         view={cx:cam.cx,cy:cam.cy,ppm:cam.ppm};
       }
-      if(cam.mode!=="follow"){cam.followReady=false;cam.followPpm=null;}
+      if(cam.mode==="fit"||cam.mode==="free"||(cam.mode==="follow"&&!selectedPose)){cam.followReady=false;cam.followPpm=null;}
+      if(view===fit||cam.mode==="fit"){cam.cx=view.cx;cam.cy=view.cy;}
 
       ctx.setTransform(dpr,0,0,dpr,0,0);
       scene.renderer.draw(ctx,view,W,H);
@@ -371,7 +501,10 @@ export function CanvasTrackViewport({
           ctx.beginPath();ctx.arc(x,y,r+2,0,Math.PI*2);ctx.fillStyle="rgba(5,7,11,.45)";ctx.fill();
           ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=row?.retired?"#64748b":info.color;ctx.fill();
           ctx.lineWidth=selected||mine?2:1;ctx.strokeStyle=selected?"#fff":mine?"#67e8f9":"#05070b";ctx.stroke();
-          if(selected||mine||finite(row?.position,99)<=3){
+          const labelled=scene.labelMode==="all"||selected||shotIds.has(String(row?.driver_id||""))||
+            (scene.labelMode!=="none"&&mine)||
+            (scene.labelMode==="auto"&&finite(row?.position,99)<=3);
+          if(labelled){
             ctx.font="900 11px system-ui, sans-serif";ctx.lineWidth=3;ctx.strokeStyle="rgba(5,7,11,.85)";
             ctx.strokeText(info.code,x+r+4,y+4);ctx.fillStyle=selected?"#fff":mine?"#cffafe":"#f1f5f9";ctx.fillText(info.code,x+r+4,y+4);
           }
@@ -387,7 +520,7 @@ export function CanvasTrackViewport({
         ctx.translate(x,y);ctx.rotate(pose.heading);
         ctx.drawImage(sprite.canvas,-sprite.lengthM*ppm/2,-sprite.widthM*ppm/2,sprite.lengthM*ppm,sprite.widthM*ppm);
         ctx.restore();
-        if(ppm>=3&&(selected||mine)){
+        if(ppm>=3&&(selected||shotIds.has(String(row?.driver_id||""))||scene.labelMode==="all"||(scene.labelMode!=="none"&&mine))){
           const label=info.code;
           ctx.font="800 11px system-ui, sans-serif";
           const tw=ctx.measureText(label).width+10;
@@ -401,8 +534,11 @@ export function CanvasTrackViewport({
       screenCarsRef.current=screenCars;
 
       // Mini-map (bottom left) whenever the camera is not already showing everything.
-      if(cam.mode!=="fit"){
-        const mw=200,mh=120,mx=12,my=H-mh-12;
+      if(cam.mode!=="fit"&&scene.minimap.corner!=="none"){
+        const mw=200,mh=120;
+        const mapOffset=finite(scene.minimap.offset,12);
+        const mx=scene.minimap.corner==="top-right"?W-mw-12:12;
+        const my=scene.minimap.corner==="top-right"?mapOffset:H-mh-mapOffset;
         const b=w.trackBounds;
         const s=Math.min((mw-16)/(b.maxX-b.minX),(mh-16)/(b.maxY-b.minY));
         const mox=mx+(mw-(b.maxX-b.minX)*s)/2,moy=my+(mh-(b.maxY-b.minY)*s)/2;
@@ -424,6 +560,15 @@ export function CanvasTrackViewport({
           ctx.fillStyle=info?.color||"#94a3b8";ctx.fill();
           ctx.lineWidth=1;ctx.strokeStyle=selected?"#fff":"rgba(0,0,0,.6)";ctx.stroke();
         }
+        ctx.restore();
+      }
+      if(caption){
+        ctx.save();
+        ctx.font="900 11px system-ui, sans-serif";
+        const tw=ctx.measureText(caption).width+20;
+        const cx0=(scene.insets.left+(W-scene.insets.right))/2-tw/2;
+        ctx.fillStyle="rgba(5,7,11,.72)";ctx.fillRect(cx0,10,tw,22);
+        ctx.fillStyle="#fde68a";ctx.fillText(caption,cx0+10,25);
         ctx.restore();
       }
       cam.lastView={...view,W,H};
@@ -488,7 +633,10 @@ export function CanvasTrackViewport({
         const wx=last.cx+(sx-last.W/2)/last.ppm,wy=last.cy+(sy-last.H/2)/last.ppm;
         const next=clamp(cam.ppm*factor,.05,MAX_PPM);
         cam.cx=wx-(sx-last.W/2)/next;cam.cy=wy-(sy-last.H/2)/next;cam.ppm=next;
-      }else cam.ppm=clamp(cam.ppm*factor,.05,MAX_PPM);
+      }else{
+        cam.ppm=clamp(cam.ppm*factor,.05,MAX_PPM);
+        cam.zoomBias=clamp(finite(cam.zoomBias,1)*factor,.4,3);
+      }
     };
     const onDown=(event)=>{dragRef.current={x:event.clientX,y:event.clientY,moved:false};};
     const onMove=(event)=>{
@@ -555,13 +703,20 @@ export function CanvasTrackViewport({
     const cam=cameraRef.current;
     const last=cam.lastView;
     if(mode!=="fit"&&last&&cam.mode==="fit"){cam.cx=last.cx;cam.cy=last.cy;cam.ppm=mode==="follow"?FOLLOW_PPM:last.ppm;}
+    if(mode==="auto")cam.director=null;
+    if(mode==="battle"){cam.battleIds=null;cam.battleUntil=0;}
     cam.mode=mode;setCameraMode(mode);
   };
   const zoomBy=(factor)=>{
     const cam=cameraRef.current;
     if(cam.mode==="fit")setMode(selectedDriverId?"follow":"free");
     cam.ppm=clamp(cam.ppm*factor,.05,MAX_PPM);
+    cam.zoomBias=clamp(finite(cam.zoomBias,1)*factor,.4,3);
   };
+  if(cameraApiRef)cameraApiRef.current={setMode,zoomBy,mode:cameraMode};
+  const onCameraModeChangeRef=useRef(onCameraModeChange);
+  onCameraModeChangeRef.current=onCameraModeChange;
+  useEffect(()=>{onCameraModeChangeRef.current?.(cameraMode);},[cameraMode]);
 
   const trackState=view?.track_state||{};
   const rain=clamp(trackState?.rain_intensity,0,1);
@@ -573,7 +728,7 @@ export function CanvasTrackViewport({
   return <div ref={containerRef} className="relative min-h-0 select-none overflow-hidden bg-[#6f7a3f]" style={{touchAction:"none",cursor:"grab"}}>
     <canvas ref={canvasRef} className="absolute inset-0 block"/>
     {!world?<div className="absolute inset-0 flex items-center justify-center bg-[#182018] text-sm text-slate-400">Track geometry unavailable.</div>:null}
-    <div className="pointer-events-none absolute left-3 top-3 z-20 flex flex-wrap items-center gap-2">
+    {chrome?<><div className="pointer-events-none absolute left-3 top-3 z-20 flex flex-wrap items-center gap-2">
       <span className={"rounded border px-2 py-1 text-[9px] font-bold uppercase tracking-[0.12em] "+(controlMode==="GREEN"?"border-emerald-400/30 bg-black/55 text-emerald-200":"border-amber-300/40 bg-black/60 text-amber-200")}>{controlLabel}</span>
       <span className="rounded border border-white/10 bg-black/55 px-2 py-1 text-[9px] font-semibold text-slate-200">Lap {finite(view?.current_lap,1)}/{view?.total_laps??"—"}</span>
       <span className="rounded border border-white/10 bg-black/55 px-2 py-1 text-[9px] font-semibold text-slate-300">{playbackRunning?`${playbackSpeed}× live`:"paused"}</span>
@@ -584,7 +739,7 @@ export function CanvasTrackViewport({
       <button type="button" disabled={!hasSelected} onClick={()=>setMode("follow")} className={"rounded px-2 py-1 text-[9px] font-black "+(cameraMode==="follow"?"bg-cyan-300 text-black":"text-slate-300 disabled:opacity-30")}>FOLLOW</button>
       <button type="button" onClick={()=>zoomBy(1/1.25)} className="rounded px-2 py-1 text-[10px] font-black text-slate-300">−</button>
       <button type="button" onClick={()=>zoomBy(1.25)} className="rounded px-2 py-1 text-[10px] font-black text-slate-300">+</button>
-    </div>
+    </div></>:null}
     {["VSC","SAFETY_CAR","RED_FLAG"].includes(controlMode)?<div className={
       "pointer-events-none absolute left-1/2 top-3 z-40 -translate-x-1/2 rounded border px-4 py-1.5 text-[10px] font-black uppercase tracking-[0.18em] shadow-lg "+
       (controlMode==="RED_FLAG"?"border-rose-200/40 bg-rose-700/90 text-white":"border-amber-200/40 bg-amber-500/90 text-black")
@@ -592,45 +747,127 @@ export function CanvasTrackViewport({
   </div>;
 }
 
+function raceGap(ms,lapsBehind){
+  if(finite(lapsBehind,0)>0)return `+${lapsBehind}L`;
+  const value=finite(ms,null);
+  return value==null||value<=0?"":`+${(value/1000).toFixed(3)}`;
+}
+
+function statusCell(row){
+  if(row.retired)return {text:"DNF",cls:"w-[38px] text-[8.5px] font-black text-rose-300"};
+  if(row.pit_state?.active)return {text:"PIT",cls:"w-[38px] text-[8.5px] font-black text-cyan-300"};
+  const gain=finite(row.position_gain,0);
+  if(gain>0)return {text:`▲${gain}`,cls:"w-[38px] text-[9px] text-emerald-300"};
+  if(gain<0)return {text:`▼${-gain}`,cls:"w-[38px] text-[9px] text-rose-300"};
+  return {text:"",cls:"w-[38px]"};
+}
+
+const RACE_TOWER_MODES=[
+  {id:"interval",label:"Interval",cells:(row)=>[
+    {text:row.position===1?"LEADER":raceGap(row.interval_ms,row.laps_behind),cls:row.position===1?"text-[8.5px] font-black text-slate-400":"text-slate-200"},
+    statusCell(row),
+  ]},
+  {id:"leader",label:"Leader",cells:(row)=>[
+    {text:row.position===1?`LAP ${finite(row.lap,1)}`:raceGap(row.gap_to_leader_ms,row.laps_behind),cls:row.position===1?"text-[8.5px] font-black text-slate-400":"text-slate-200"},
+    statusCell(row),
+  ]},
+  {id:"best",label:"Best lap",cells:(row)=>[
+    {text:formatLap(row.best_lap_ms),cls:row.fastest?"text-fuchsia-300":"text-slate-300"},
+    {text:formatLap(row.last_lap_ms),cls:"w-[64px] text-slate-500"},
+  ]},
+  {id:"tyres",label:"Tyres",cells:(row)=>[
+    {text:row.tyre?<span className="inline-flex items-center justify-end gap-1"><TyreDot tyre={row.tyre} size={13}/>{Math.round(finite(row.tyre?.age_laps,0))}L</span>:"—",cls:"text-slate-300"},
+    {text:`${Math.round(finite(row.tyre?.condition,0))}% · ${finite(row.pit_count,0)}`,cls:"w-[64px] text-slate-500"},
+  ]},
+];
+
+// Race view on the shared session HUD: the track fills the frame, with the
+// timing tower, conditions, and a card per player car over it.
 export default function RaceViewCanvas({
   view,trackId,year,drivers=[],teams=[],teamBrands=[],playerTeamId="",selectedDriverId="",onSelectDriver,
-  playbackRunning=false,playbackSpeed=1,forecastMessage="",
+  playbackRunning=false,playbackSpeed=1,forecastMessage="",rendererSwitch=null,
 }){
   const cars=useMemo(()=>Array.isArray(view?.classification)?view.classification:[],[view?.classification]);
   const sortedCars=useMemo(()=>cars.slice().sort((a,b)=>finite(a?.position,999)-finite(b?.position,999)),[cars]);
   const trackLengthM=Math.max(1,finite(view?.track_length_m,1));
-  return <div className="grid h-[calc(100vh-145px)] min-h-[650px] overflow-hidden rounded-lg border border-white/10 bg-[#080d13] lg:grid-cols-[330px_minmax(0,1fr)_300px]">
-    <ControlTower
-      cars={sortedCars}
-      playerTeamId={playerTeamId}
-      selectedDriverId={selectedDriverId}
-      onSelectDriver={onSelectDriver}
-      drivers={drivers}
-      teams={teams}
-      currentLap={finite(view?.current_lap,1)}
-      totalLaps={view?.total_laps}
-    />
-    <CanvasTrackViewport
-      view={view}
-      cars={sortedCars}
-      trackLengthM={trackLengthM}
-      drivers={drivers}
-      teams={teams}
-      teamBrands={teamBrands}
-      selectedDriverId={selectedDriverId}
-      onSelectDriver={onSelectDriver}
-      year={year}
-      trackId={trackId}
-      playbackRunning={playbackRunning}
-      playbackSpeed={playbackSpeed}
-      playerTeamId={playerTeamId}
-    />
-    <InfoRail
-      view={view}
-      cars={sortedCars}
-      drivers={drivers}
-      selectedDriverId={selectedDriverId}
-      forecastMessage={forecastMessage}
-    />
-  </div>;
+  const [towerMode,setTowerMode]=useState("interval");
+  const playerId=String(playerTeamId||"");
+  // The HUD keeps its own selection (camera and tower). The weekend page
+  // opens its own driver strip when one of the player's cars is selected
+  // there; the HUD cards replace that strip, so the page selection is
+  // cleared for player cars and kept for rivals.
+  const [selectedId,setSelectedId]=useState(String(selectedDriverId||""));
+  const isPlayerCar=(id)=>cars.some((car)=>String(car?.driver_id||"")===String(id||"")&&String(car?.team_id||"")===playerId);
+  useEffect(()=>{
+    if(selectedDriverId&&isPlayerCar(selectedDriverId))onSelectDriver?.("");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[selectedDriverId]);
+  const selectDriver=(id)=>{
+    setSelectedId(String(id||""));
+    if(!isPlayerCar(id))onSelectDriver?.(id);
+  };
+  const fastest=sortedCars.filter((car)=>finite(car?.best_lap_ms,0)>0).slice().sort((a,b)=>a.best_lap_ms-b.best_lap_ms)[0]||null;
+  const towerRows=sortedCars.map((row)=>({
+    ...row,
+    key:String(row.driver_id||""),
+    code:shortName(drivers,row.driver_id),
+    color:teamVisualPalette(teamBrands,row.team_id,year,teamName(teams,row.team_id)).primary,
+    mine:String(row.team_id||"")===playerId,
+    muted:Boolean(row.retired),
+    fastest:fastest&&row.driver_id===fastest.driver_id,
+  }));
+  const mine=sortedCars.filter((row)=>String(row.team_id||"")===playerId);
+  const card=(row)=>{
+    if(!row)return null;
+    const index=sortedCars.indexOf(row);
+    const teammate=mine.find((other)=>other!==row&&!other.retired)||null;
+    return <RaceDriverCard row={row} behind={sortedCars[index+1]||null} teammate={teammate} drivers={drivers} view={view}/>;
+  };
+  const track=view?.track_state||{};
+  const selected=sortedCars.find((row)=>String(row.driver_id||"")===selectedId)||null;
+  const selectedIsRival=selected&&String(selected.team_id||"")!==playerId;
+  const lap=finite(view?.current_lap,1);
+
+  return <SessionHud
+    className="h-[calc(100vh-145px)] min-h-[650px]"
+    renderViewport={(hud)=><CanvasTrackViewport {...hud}
+      view={view} cars={sortedCars} trackLengthM={trackLengthM} drivers={drivers} teams={teams} teamBrands={teamBrands}
+      selectedDriverId={selectedId} onSelectDriver={selectDriver} year={year} trackId={trackId}
+      playbackRunning={playbackRunning} playbackSpeed={playbackSpeed} playerTeamId={playerTeamId}/>}
+    tower={<HudTower title="Race" subtitle={`LAP ${lap}/${view?.total_laps??"—"}`}
+      modes={RACE_TOWER_MODES} mode={towerMode} onMode={setTowerMode} rows={towerRows}
+      selectedKey={selectedId} onSelect={(row)=>selectDriver(row.key)}
+      footer={String(view?.current_control||"GREEN").toUpperCase()!=="GREEN"
+        ?<div className="border-t border-amber-300/30 bg-amber-400/15 px-2.5 py-1 text-[9px] font-black uppercase tracking-[0.12em] text-amber-200">{String(view.current_control).replaceAll("_"," ")}</div>
+        :null}/>}
+    conditions={<HudConditions title={String(view?.last_weather||"Conditions").replaceAll("_"," ")} items={[
+      ["Air",Number.isFinite(Number(track.air_temp_c))?`${Number(track.air_temp_c).toFixed(0)}°C`:"—"],
+      ["Track",Number.isFinite(Number(track.track_temp_c))?`${Number(track.track_temp_c).toFixed(0)}°C`:"—"],
+      ["Rain",`${Math.round(clamp(track.rain_intensity,0,1)*100)}%`,finite(track.rain_intensity,0)>0.02?"text-sky-300":null],
+      ["Wet",`${Math.round(clamp(track.track_wetness,0,1)*100)}%`],
+    ]}>
+      <div className="border-t border-white/10 px-2.5 py-1.5 text-[10px]">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-[8px] font-black uppercase tracking-[0.1em] text-slate-500">Fastest lap</span>
+          <span className="font-mono text-fuchsia-200">{fastest?`${shortName(drivers,fastest.driver_id)} ${formatLap(fastest.best_lap_ms)}`:"—"}</span>
+        </div>
+        {forecastMessage?<div className="mt-1 text-[9px] leading-snug text-sky-200/80">{forecastMessage}</div>:null}
+        {selectedIsRival?<div className="mt-1.5 border-t border-white/10 pt-1.5">
+          <div className="font-bold text-slate-100">P{selected.position} {driverName(drivers,selected.driver_id)}</div>
+          <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[9.5px] text-slate-400">
+            {selected.tyre?<TyreDot tyre={selected.tyre} size={13}/>:null}
+            <span>{Math.round(finite(selected.tyre?.condition,0))}% · {Math.round(finite(selected.tyre?.age_laps,0))}L</span>
+            <span>· {finite(selected.pit_count,0)} stops</span>
+            <span>· {String(selected.current_pace||"").toUpperCase()}</span>
+          </div>
+        </div>:null}
+      </div>
+    </HudConditions>}
+    leftCard={card(mine[0])}
+    rightCard={card(mine[1])}
+    centre={<div className="pointer-events-auto flex items-center gap-1 rounded border border-white/10 bg-black/60 px-2 py-0.5 text-[9px] font-black uppercase tracking-[0.12em] text-slate-300">
+      <span>{playbackRunning?`${playbackSpeed}× live`:"paused"} · play and speed in the bar above</span>
+      {rendererSwitch}
+    </div>}
+  />;
 }
