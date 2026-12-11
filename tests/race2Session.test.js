@@ -7,6 +7,7 @@ import {
   queueSessionCommand,
   runSessionToEnd,
   sessionResults,
+  sessionTrafficReport,
   sessionTyreChoice,
   stepSessionState,
 } from "../src/race2/core/SessionSimulation.js";
@@ -175,4 +176,63 @@ test("timed-session rows replace score-model qualifying only when every entrant 
   assert.equal(replaced[0].pos,1);
   assert.equal(replaced[0].lap_time_ms,79000);
   assert.equal(qualifyingRowsFromSession(rows,[session[0]]),rows,"partial session keeps the score model");
+});
+
+// RW72: qualifying controls (tyre per run, engine mode, abort lap, traffic).
+function soloRun(run,{each=null,cars}={}){
+  let state=createSessionState(input(cars?{cars}:{}),{kind:"qualifying",durationMs:20*60000});
+  for(const car of state.cars)state=queueSessionCommand(state,{type:"session_plan",carId:car.carId,runs:[]});
+  state=queueSessionCommand(state,{type:"session_release",carId:"C1",run});
+  for(let index=0;index<12000&&state.status==="running";index++){
+    if(each)state=each(state,index);
+    state=stepSessionState(state);
+    const car=state.cars.find((row)=>row.carId==="C1");
+    if(index>200&&car.session.phase==="garage")break;
+  }
+  return state.cars.find((row)=>row.carId==="C1");
+}
+
+test("RW72 a run can choose its tyre compound",()=>{
+  const hard=soloRun({flyingLaps:1,fuelLaps:3,tyre:"new",tyreId:"hard"});
+  const soft=soloRun({flyingLaps:1,fuelLaps:3,tyre:"new",tyreId:"soft"});
+  assert.equal(hard.tyre.tyre_id??hard.tyre.tyreId??hard.tyre.id,"hard");
+  assert.ok(soft.bestLapMs<hard.bestLapMs);
+});
+
+test("RW72 engine push is faster over a lap than the normal mode",()=>{
+  const normal=soloRun({flyingLaps:1,fuelLaps:3,tyre:"new"});
+  const push=soloRun({flyingLaps:1,fuelLaps:3,tyre:"new",engineMode:"push"});
+  assert.equal(push.resources.engineMode,"push");
+  assert.ok(push.bestLapMs<normal.bestLapMs);
+});
+
+test("RW72 abort lap: no time for the lap, a cool-down lap, then a new timed lap",()=>{
+  let sent=false;
+  const car=soloRun({flyingLaps:1,fuelLaps:5,tyre:"new"},{each:(state)=>{
+    const c1=state.cars.find((row)=>row.carId==="C1");
+    if(!sent&&c1.session.phase==="flying"&&c1.session.currentSectors.length===1){
+      sent=true;
+      return queueSessionCommand(state,{type:"session_abort",carId:"C1"});
+    }
+    return state;
+  }});
+  assert.equal(car.session.abortedLaps,1);
+  assert.equal(car.lapTimes.length,1);
+  // Out lap, aborted lap (rest driven slowly), timed lap.
+  assert.equal(car.session.totalLaps,3);
+});
+
+test("RW72 traffic report: garage window at pit exit and gaps on track",()=>{
+  let state=createSessionState(input(),{kind:"qualifying",durationMs:20*60000});
+  for(let index=0;index<1500;index++)state=stepSessionState(state);
+  for(const car of state.cars){
+    const report=sessionTrafficReport(state,car.carId);
+    assert.ok(report);
+    if(car.session.phase==="garage")assert.equal(report.location,"garage");
+    else if(car.session.phase!=="pit_exit"){
+      assert.equal(report.location,"track");
+      assert.ok(["clear","some","heavy","in_lap"].includes(report.level));
+    }
+  }
+  assert.equal(sessionTrafficReport(state,"nope"),null);
 });
