@@ -25,6 +25,18 @@ import {
 import { raceWeekendEngineVersion } from "../../race2/gateway/RaceWeekendGateway.js";
 import { RACE_WEEKEND_ENGINES } from "../../race2/contracts/raceContracts.js";
 import { shortName, driverName, teamName, teamVisualPalette } from "../race2/RaceViewRebuild.jsx";
+import {
+  ActionButton,
+  Chip,
+  HudConditions,
+  HudPanel,
+  HudTower,
+  PlaybackBar,
+  SessionHud,
+  StatBar,
+  TyreDot,
+  TyreGauge,
+} from "./hud/SessionHud.jsx";
 
 const CanvasTrackViewport=lazy(()=>import("../raceview/RaceViewCanvas.jsx").then((module)=>({default:module.CanvasTrackViewport})));
 
@@ -109,27 +121,55 @@ function tyreLabel(row){
   return row?.compound_name||row?.tyre_id||"Tyre";
 }
 
-function TrafficLine({report,drivers}){
-  if(!report)return null;
+function trafficText(report,drivers){
+  if(!report)return "";
   const who=(row)=>`${shortName(drivers,row.driverId)} ${PHASE_LABEL[row.phase]?.toLowerCase()||row.phase}`;
-  let detail="";
   if(report.location==="garage"){
-    detail=report.atPitExit.length
-      ?`At pit exit if sent now: ${report.atPitExit.slice(0,3).map((row)=>`${who(row)} (${row.gapS>0?"+":""}${row.gapS.toFixed(1)}s)`).join(", ")}`
+    return report.atPitExit.length
+      ?`At pit exit if sent now: ${report.atPitExit.slice(0,2).map((row)=>`${who(row)} (${row.gapS>0?"+":""}${row.gapS.toFixed(1)}s)`).join(", ")}`
       :`Pit exit clear · ${report.carsOnTrack} on track`;
-  }else if(report.level!=="in_lap"){
-    const parts=[];
-    if(report.ahead)parts.push(`ahead ${who(report.ahead)} ${report.ahead.gapS.toFixed(1)}s`);
-    if(report.behind)parts.push(`behind ${who(report.behind)} ${report.behind.gapS.toFixed(1)}s`);
-    detail=parts.length?parts.join(" · "):"No car within 6s";
   }
-  return <div className="mt-1.5 flex gap-1.5 text-[10px]">
-    <span className={"font-black uppercase tracking-[0.1em] "+(TRAFFIC_CLASS[report.level]||"text-slate-400")}>{TRAFFIC_LABEL[report.level]||report.level}</span>
-    <span className="truncate text-slate-400">{detail}</span>
+  if(report.level==="in_lap")return "";
+  const parts=[];
+  if(report.ahead)parts.push(`ahead ${who(report.ahead)} ${report.ahead.gapS.toFixed(1)}s`);
+  if(report.behind)parts.push(`behind ${who(report.behind)} ${report.behind.gapS.toFixed(1)}s`);
+  return parts.length?parts.join(" · "):"No car within 6s";
+}
+
+/** Running lap: elapsed time, sectors coloured against own and session bests, delta. */
+function LiveLap({car,nowMs,sessionSectorBests}){
+  const session=car?.session||{};
+  const best=(car?.lapTimes||[]).find((lap)=>lap.timeMs===car.bestLapMs)||null;
+  const ownBest=session.bestSectors||[null,null,null];
+  const current=session.currentSectors||[];
+  const flying=session.phase==="flying"&&session.lapStartedAtMs!=null;
+  const elapsed=flying?Math.max(0,nowMs-session.lapStartedAtMs):null;
+  let delta=null;
+  if(flying&&best?.sectors?.length===3&&current.length){
+    delta=current.reduce((sum,value)=>sum+value,0)-best.sectors.slice(0,current.length).reduce((sum,value)=>sum+value,0);
+  }
+  const shown=flying?current:(car?.lapTimes?.at(-1)?.sectors||[]);
+  return <div className="mt-1.5 grid grid-cols-[86px_minmax(0,1fr)_62px] items-center gap-1.5 rounded bg-black/35 px-1.5 py-1">
+    <div className="font-mono text-[15px] font-black leading-none text-slate-50">{flying?formatLap(elapsed):formatLap(car?.lastLapMs)}</div>
+    <div className="grid grid-cols-3 gap-1">
+      {[0,1,2].map((index)=>{
+        const value=finite(shown[index],null);
+        let tone="bg-white/[0.06] text-slate-500";
+        if(value!=null){
+          if(sessionSectorBests[index]!=null&&value<=sessionSectorBests[index])tone="bg-fuchsia-500/80 text-white";
+          else if(ownBest[index]!=null&&value<=ownBest[index])tone="bg-emerald-500/80 text-black";
+          else tone="bg-amber-300/80 text-black";
+        }
+        return <div key={index} className={"rounded-sm py-0.5 text-center font-mono text-[9.5px] font-bold "+tone}>{value==null?`S${index+1}`:(value/1000).toFixed(2)}</div>;
+      })}
+    </div>
+    <div className={"text-right font-mono text-[11px] font-black "+(delta==null?"text-slate-600":delta<0?"text-emerald-300":"text-amber-300")}>
+      {delta==null?(flying?"—":"LAST"):`${delta<0?"−":"+"}${(Math.abs(delta)/1000).toFixed(3)}`}
+    </div>
   </div>;
 }
 
-function PlayerCarControl({car,state,drivers,onRelease,onBox,onAbort,onLaps,laps,tyreChoice,onTyre,onEngine}){
+function QualiCard({car,state,drivers,onRelease,onBox,onAbort,onLaps,laps,tyreChoice,onTyre,onEngine,sessionSectorBests,position}){
   const phase=car?.session?.phase||"garage";
   const chequered=state?.session?.chequeredAtMs!=null;
   const inGarage=phase==="garage";
@@ -142,121 +182,70 @@ function PlayerCarControl({car,state,drivers,onRelease,onBox,onAbort,onLaps,laps
   const report=state?.status==="running"?sessionTrafficReport(state,car.carId):null;
   const next=(car?.session?.plan||[])[finite(car?.session?.runIndex,0)];
   const nextRelease=finite(next?.releaseAtMs,null);
-  return <div className="rounded-lg border border-amber-400/25 bg-amber-400/[0.05] p-2.5">
-    <div className="flex items-center justify-between gap-2">
-      <div>
-        <div className="text-sm font-bold text-slate-100">{driverName(drivers,car.driverId)}</div>
-        <div className={"text-[10px] font-black tracking-[0.14em] "+(PHASE_CLASS[phase]||"text-slate-400")}>
-          {PHASE_LABEL[phase]||phase.toUpperCase()}
-          {car?.session?.boxRequested&&phase!=="in"?" · BOX THIS LAP":""}
+  return <HudPanel className="p-2">
+    <div className="flex items-start justify-between gap-2">
+      <div className="min-w-0">
+        <div className="truncate text-[13px] font-black text-slate-50">{position?<span className="mr-1.5 text-slate-400">P{position}</span>:null}{driverName(drivers,car.driverId)}</div>
+        <div className={"text-[9px] font-black tracking-[0.14em] "+(PHASE_CLASS[phase]||"text-slate-400")}>
+          {PHASE_LABEL[phase]||phase.toUpperCase()}{car?.session?.boxRequested&&phase!=="in"?" · BOX THIS LAP":""}
         </div>
       </div>
-      <div className="text-right text-[11px] text-slate-400">
+      <div className="text-right text-[10px] text-slate-400">
         <div>Best <span className="font-mono text-slate-100">{formatLap(car.bestLapMs)}</span></div>
         <div>{finite(car?.session?.timedLaps,0)} timed · {finite(car?.session?.totalLaps,0)} laps</div>
       </div>
     </div>
-    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-      <span className="text-slate-500">Timed laps</span>
-      {[1,2,3,4].map((value)=><button key={value} type="button" disabled={!inGarage}
-        onClick={()=>onLaps(car.carId,value)}
-        className={"rounded px-2 py-0.5 font-bold disabled:opacity-40 "+(laps===value?"bg-amber-300 text-black":"bg-white/10 text-slate-200")}>
-        {value}
-      </button>)}
-      <span className="flex-1"/>
-      <button type="button" disabled={!canRelease} onClick={()=>onRelease(car.carId)}
-        className="rounded bg-emerald-400 px-2.5 py-1 font-black text-black disabled:opacity-30">Send out</button>
-      <button type="button" disabled={!canBox} onClick={()=>onBox(car.carId)}
-        className="rounded bg-white/15 px-2.5 py-1 font-black text-slate-100 disabled:opacity-30">Box</button>
-      <button type="button" disabled={!canAbort} onClick={()=>onAbort(car.carId)} title="Abandon this lap, back off and start a new timed lap"
-        className="rounded bg-rose-500/80 px-2.5 py-1 font-black text-white disabled:opacity-30">Abort lap</button>
+    <LiveLap car={car} nowMs={finite(state?.simulationTimeMs,0)} sessionSectorBests={sessionSectorBests}/>
+    <div className="mt-1.5 grid grid-cols-[minmax(0,1fr)_92px] items-center gap-2">
+      <TyreGauge tyre={inGarage?null:car?.tyre}/>
+      <StatBar label="Fuel" value={inGarage?0:Math.min(100,finite(car?.fuelKg,0)*4)} text={inGarage?"—":`${finite(car?.fuelKg,0).toFixed(1)} kg`} tone="bg-sky-400"/>
     </div>
-    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-      <span className="text-slate-500">Tyres</span>
-      {tyres.map((row)=><button key={row.tyre_id} type="button" disabled={!inGarage}
-        onClick={()=>onTyre(car.carId,row.tyre_id)}
-        className={"rounded px-2 py-0.5 font-bold disabled:opacity-40 "+(tyreChoice===row.tyre_id?"bg-amber-300 text-black":"bg-white/10 text-slate-200")}>
-        {tyreLabel(row)}
-      </button>)}
-      {usedAvailable&&<button type="button" disabled={!inGarage} onClick={()=>onTyre(car.carId,"keep")}
-        className={"rounded px-2 py-0.5 font-bold disabled:opacity-40 "+(tyreChoice==="keep"?"bg-amber-300 text-black":"bg-white/10 text-slate-200")}>
-        Used set ({tyreLabel(car.tyre)})
-      </button>}
-      {!tyreChoice&&<span className="text-[10px] text-slate-500">auto (grippiest for conditions)</span>}
+    <div className="mt-1.5 flex flex-wrap items-center gap-1">
+      <span className="w-11 text-[8px] font-black uppercase tracking-[0.1em] text-slate-500">Run</span>
+      {[1,2,3,4].map((value)=><Chip key={value} disabled={!inGarage} active={laps===value} onClick={()=>onLaps(car.carId,value)}>{value} lap{value>1?"s":""}</Chip>)}
     </div>
-    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-      <span className="text-slate-500">Engine</span>
-      {ENGINE_OPTIONS.map(([id,label])=><button key={id} type="button" disabled={chequered&&inGarage}
-        onClick={()=>onEngine(car.carId,id)}
-        className={"rounded px-2 py-0.5 font-bold disabled:opacity-40 "+(engineMode===id?(id==="push"?"bg-rose-400 text-black":"bg-amber-300 text-black"):"bg-white/10 text-slate-200")}>
-        {label}
+    <div className="mt-1 flex flex-wrap items-center gap-1">
+      <span className="w-11 text-[8px] font-black uppercase tracking-[0.1em] text-slate-500">Tyres</span>
+      {tyres.map((row)=><button key={row.tyre_id} type="button" disabled={!inGarage} onClick={()=>onTyre(car.carId,row.tyre_id)}
+        title={tyreLabel(row)}
+        className={"rounded-full p-0.5 disabled:opacity-35 "+(tyreChoice===row.tyre_id?"bg-amber-300":"bg-transparent hover:bg-white/10")}>
+        <TyreDot tyre={row} size={18}/>
       </button>)}
-      <span className="text-[10px] text-slate-500">{engineMode==="push"?"faster on the straights · more fuel and heat":engineMode==="save"?"slower · spares the engine":""}</span>
+      {usedAvailable?<Chip disabled={!inGarage} active={tyreChoice==="keep"} onClick={()=>onTyre(car.carId,"keep")}>Used set</Chip>:null}
+      {!tyreChoice?<span className="text-[9px] text-slate-500">auto</span>:null}
     </div>
-    <TrafficLine report={report} drivers={drivers}/>
-    {inGarage&&!chequered&&<div className="mt-1 text-[10px] text-slate-500">
-      {runsLeft(car)>0&&nextRelease!=null
-        ?`Planned run ${finite(car?.session?.runIndex,0)+1} at ${formatClock(nextRelease)} · ${runsLeft(car)} run(s) planned`
-        :"No run planned — send the car out to run again."}
-    </div>}
-  </div>;
+    <div className="mt-1 flex flex-wrap items-center gap-1">
+      <span className="w-11 text-[8px] font-black uppercase tracking-[0.1em] text-slate-500">Engine</span>
+      {ENGINE_OPTIONS.map(([id,label])=><Chip key={id} tone={id==="push"?"rose":"amber"} disabled={chequered&&inGarage}
+        active={engineMode===id} onClick={()=>onEngine(car.carId,id)}>{label}</Chip>)}
+    </div>
+    <div className="mt-1.5 flex items-center gap-1">
+      <ActionButton tone="green" disabled={!canRelease} onClick={()=>onRelease(car.carId)}>Send out</ActionButton>
+      <ActionButton disabled={!canBox} onClick={()=>onBox(car.carId)}>Box</ActionButton>
+      <ActionButton tone="rose" disabled={!canAbort} onClick={()=>onAbort(car.carId)} title="Abandon this lap, back off and start a new timed lap">Abort lap</ActionButton>
+    </div>
+    <div className="mt-1 flex min-w-0 gap-1.5 text-[9.5px]">
+      {report?<span className={"shrink-0 font-black uppercase tracking-[0.08em] "+(TRAFFIC_CLASS[report.level]||"text-slate-400")}>{TRAFFIC_LABEL[report.level]||report.level}</span>:null}
+      <span className="truncate text-slate-400">{report?trafficText(report,drivers)
+        :inGarage&&!chequered&&runsLeft(car)>0&&nextRelease!=null?`Planned run at ${formatClock(nextRelease)}`:""}</span>
+    </div>
+  </HudPanel>;
 }
 
-function TimingTower({state,drivers,teams,teamBrands,year,playerTeamId,selectedCarId,onSelect}){
-  const rows=state?.classification||[];
-  const carById=useMemo(()=>new Map((state?.cars||[]).map((car)=>[car.carId,car])),[state?.cars]);
-  const bestSectors=useMemo(()=>[0,1,2].map((index)=>{
-    const values=rows.map((row)=>finite(row?.bestSectors?.[index],null)).filter((value)=>value!=null);
-    return values.length?Math.min(...values):null;
-  }),[rows]);
-  const sessionBest=finite(state?.session?.sessionBestLapMs,null);
-  const cutoff=finite(state?.session?.advanceCount,null);
-  return <div className="overflow-auto">
-    <table className="w-full text-[11px]">
-      <thead className="sticky top-0 bg-[#0b1017] text-[9px] uppercase tracking-[0.12em] text-slate-500">
-        <tr>
-          <th className="px-1.5 py-1 text-left">P</th>
-          <th className="px-1.5 py-1 text-left">Driver</th>
-          <th className="px-1.5 py-1 text-right">Best</th>
-          <th className="px-1.5 py-1 text-right">Gap</th>
-          <th className="px-1 py-1 text-right">S1</th>
-          <th className="px-1 py-1 text-right">S2</th>
-          <th className="px-1 py-1 text-right">S3</th>
-          <th className="px-1 py-1 text-right">Laps</th>
-          <th className="px-1.5 py-1 text-left">Status</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((row,index)=>{
-          const car=carById.get(row.carId);
-          const player=String(row.teamId)===String(playerTeamId);
-          const palette=teamVisualPalette(teamBrands,row.teamId,year,teamName(teams,row.teamId));
-          const phase=car?.session?.phase||row.phase||"garage";
-          const selected=selectedCarId===row.carId;
-          const cut=cutoff!=null&&index===cutoff;
-          return <tr key={row.carId}
-            onClick={()=>onSelect(row.carId)}
-            className={"cursor-pointer border-t "+(cut?"border-t-rose-500/70 ":"border-t-white/5 ")+(selected?"bg-white/10 ":player?"bg-amber-400/[0.07] ":"")}>
-            <td className="px-1.5 py-1 font-mono text-slate-400">{row.position}</td>
-            <td className="px-1.5 py-1">
-              <span className="mr-1.5 inline-block h-2.5 w-1 rounded-sm align-middle" style={{background:palette.primary}}/>
-              <span className={"font-bold "+(player?"text-amber-200":"text-slate-100")}>{shortName(drivers,row.driverId)}</span>
-            </td>
-            <td className={"px-1.5 py-1 text-right font-mono "+(row.bestLapMs!=null&&row.bestLapMs===sessionBest?"text-fuchsia-300":"text-slate-100")}>{formatLap(row.bestLapMs)}</td>
-            <td className="px-1.5 py-1 text-right font-mono text-slate-400">{formatGap(row.gapMs)}</td>
-            {[0,1,2].map((index)=>{
-              const value=finite(row?.bestSectors?.[index],null);
-              const purple=value!=null&&value===bestSectors[index];
-              return <td key={index} className={"px-1 py-1 text-right font-mono "+(purple?"text-fuchsia-300":"text-slate-400")}>{formatSector(value)}</td>;
-            })}
-            <td className="px-1 py-1 text-right font-mono text-slate-400">{row.totalLaps}</td>
-            <td className={"px-1.5 py-1 text-[9px] font-black tracking-[0.1em] "+(PHASE_CLASS[phase]||"text-slate-500")}>{PHASE_LABEL[phase]||phase}</td>
-          </tr>;
-        })}
-      </tbody>
-    </table>
-  </div>;
-}
+const TOWER_MODES=[
+  {id:"best",label:"Best",cells:(row)=>[
+    {text:formatLap(row.bestLapMs),cls:row.sessionBest?"text-fuchsia-300":"text-slate-100"},
+    {text:formatGap(row.gapMs),cls:"w-[58px] text-slate-400"},
+  ]},
+  {id:"sectors",label:"Sectors",cells:(row)=>[0,1,2].map((index)=>({
+    text:row.bestSectors?.[index]==null?"—":(row.bestSectors[index]/1000).toFixed(2),
+    cls:row.purpleSectors?.[index]?"text-fuchsia-300":"text-slate-400",
+  }))},
+  {id:"status",label:"Status",cells:(row)=>[
+    {text:String(row.totalLaps??0),cls:"text-slate-300"},
+    {text:PHASE_LABEL[row.phase]||row.phase,cls:"w-[72px] text-[8.5px] font-black tracking-[0.08em] "+(PHASE_CLASS[row.phase]||"text-slate-500")},
+  ]},
+];
 
 /** Live sessions run for RW2 qualifying (not pre-qualifying). */
 export function liveQualifyingAvailable(weekend,session){
@@ -289,6 +278,7 @@ export default function LiveQualifyingSession({gp=null,onActive=null}){
   const [selectedCarId,setSelectedCarId]=useState(null);
   const [lapsByCar,setLapsByCar]=useState({});
   const [tyreByCar,setTyreByCar]=useState({});
+  const [towerMode,setTowerMode]=useState("best");
   const [saving,setSaving]=useState(false);
   const lastViewRef=useRef(0);
 
@@ -439,72 +429,55 @@ export default function LiveQualifyingSession({gp=null,onActive=null}){
       ?`${session.lapAllowance} laps per driver`
       :"Unlimited laps";
 
-  return <div className="overflow-hidden rounded-xl border border-white/10 bg-[#0b1017]">
-    <div className="flex flex-wrap items-center gap-3 border-b border-white/10 px-3 py-2">
-      <div>
-        <div className="text-[9px] font-black uppercase tracking-[0.18em] text-slate-500">Live session</div>
-        <div className="text-sm font-bold text-slate-100">{current.label||"Qualifying"} · {format}</div>
-      </div>
-      <div className="rounded bg-black/50 px-3 py-1 text-center">
-        <div className="text-[8px] font-black uppercase tracking-[0.18em] text-slate-500">{session.chequeredAtMs!=null?"Chequered flag":"Remaining"}</div>
-        <div className="font-mono text-lg font-black text-slate-100">{session.chequeredAtMs!=null?"🏁":formatClock(remaining)}</div>
-      </div>
-      <div className="text-[11px] text-slate-400">
-        <div>{onTrackCount} on track</div>
-        <div>Track grip {(evolution*100).toFixed(1)}%</div>
-      </div>
-      <div className="flex-1"/>
-      {!finished&&<>
-        <button type="button" disabled={simulating} onClick={()=>setPlaying((value)=>!value)}
-          className="rounded bg-white/15 px-3 py-1.5 text-xs font-black text-slate-100 disabled:opacity-40">
-          {playing?"Pause":"Play"}
-        </button>
-        <div className="flex overflow-hidden rounded border border-white/15">
-          {SPEEDS.map((value)=><button key={value} type="button" onClick={()=>setSpeed(value)}
-            className={"px-2 py-1 text-[10px] font-black "+(speed===value?"bg-amber-300 text-black":"text-slate-300")}>{value}x</button>)}
-        </div>
-        <button type="button" disabled={simulating} onClick={()=>{setPlaying(false);setSimulating(true);}}
-          className="rounded bg-slate-100 px-3 py-1.5 text-xs font-black text-slate-950 disabled:opacity-50">
-          {simulating?"Simulating…":"Simulate to flag"}
-        </button>
-      </>}
-      {finished&&<button type="button" disabled={saving} onClick={confirm}
-        className="rounded bg-emerald-400 px-4 py-1.5 text-xs font-black text-black disabled:opacity-50">
-        {saving?"Saving…":"Confirm classification"}
-      </button>}
-    </div>
-    <div className="grid h-[calc(100vh-8.5rem)] min-h-[600px] lg:grid-cols-[440px_minmax(0,1fr)]">
-      <div className="flex min-h-0 flex-col border-r border-white/10">
-        {playerCars.length>0&&<div className="grid gap-2 border-b border-white/10 p-2">
-          {playerCars.map((car)=><PlayerCarControl key={car.carId} car={car} state={snapshot} drivers={drivers}
-            laps={lapsByCar[car.carId]??2} onLaps={setLaps} onRelease={release} onBox={box} onAbort={abort}
-            tyreChoice={tyreByCar[car.carId]||null} onTyre={setTyre} onEngine={engine}/>)}
-        </div>}
-        <div className="min-h-0 flex-1 overflow-auto">
-          <TimingTower state={snapshot} drivers={drivers} teams={teams} teamBrands={teamBrands} year={year}
-            playerTeamId={playerTeamId} selectedCarId={selectedCarId} onSelect={setSelectedCarId}/>
-        </div>
-      </div>
-      <div className="relative grid min-h-[360px]">
-        <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-slate-500">Loading track…</div>}>
-          {view&&<CanvasTrackViewport
-            view={view}
-            cars={view.classification}
-            paletteCars={paletteCars}
-            trackLengthM={Math.max(1,finite(view.track_length_m,1))}
-            drivers={drivers}
-            teams={teams}
-            teamBrands={teamBrands}
-            selectedDriverId={selectedDriverId}
-            onSelectDriver={(driverId)=>setSelectedCarId((snapshot.cars||[]).find((car)=>car.driverId===driverId)?.carId||null)}
-            year={year}
-            trackId={weekend?.track_id||targetGp?.track_id}
-            playbackRunning={playing||simulating}
-            playbackSpeed={simulating?60:speed}
-            playerTeamId={playerTeamId}
-          />}
-        </Suspense>
-      </div>
-    </div>
-  </div>;
+  const rows=snapshot.classification||[];
+  const sessionBest=finite(session.sessionBestLapMs,null);
+  const sessionSectorBests=[0,1,2].map((index)=>{
+    const values=rows.map((row)=>finite(row?.bestSectors?.[index],null)).filter((value)=>value!=null);
+    return values.length?Math.min(...values):null;
+  });
+  const towerRows=rows.map((row)=>({
+    ...row,
+    key:row.carId,
+    code:shortName(drivers,row.driverId),
+    color:teamVisualPalette(teamBrands,row.teamId,year,teamName(teams,row.teamId)).primary,
+    mine:String(row.teamId)===playerTeamId,
+    muted:row.phase==="garage"&&row.bestLapMs==null,
+    sessionBest:row.bestLapMs!=null&&row.bestLapMs===sessionBest,
+    purpleSectors:[0,1,2].map((index)=>row.bestSectors?.[index]!=null&&row.bestSectors[index]===sessionSectorBests[index]),
+  }));
+  const track=view?.track_state||{};
+  const positionOf=(carId)=>rows.find((row)=>row.carId===carId&&row.bestLapMs!=null)?.position||null;
+  const card=(car)=>car?<QualiCard car={car} state={snapshot} drivers={drivers} position={positionOf(car.carId)}
+    laps={lapsByCar[car.carId]??2} onLaps={setLaps} onRelease={release} onBox={box} onAbort={abort}
+    tyreChoice={tyreByCar[car.carId]||null} onTyre={setTyre} onEngine={engine} sessionSectorBests={sessionSectorBests}/>:null;
+  const cutoff=finite(session.advanceCount,null);
+
+  return <SessionHud
+    renderViewport={(hud)=><Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-slate-500">Loading track…</div>}>
+      {view&&<CanvasTrackViewport {...hud} view={view} cars={view.classification} paletteCars={paletteCars}
+        trackLengthM={Math.max(1,finite(view.track_length_m,1))} drivers={drivers} teams={teams} teamBrands={teamBrands}
+        selectedDriverId={selectedDriverId}
+        onSelectDriver={(driverId)=>setSelectedCarId((snapshot.cars||[]).find((car)=>car.driverId===driverId)?.carId||null)}
+        year={year} trackId={weekend?.track_id||targetGp?.track_id} playbackRunning={playing||simulating}
+        playbackSpeed={simulating?60:speed} playerTeamId={playerTeamId}/>}
+    </Suspense>}
+    tower={<HudTower title={current.label||"Qualifying"} subtitle={session.chequeredAtMs!=null?"🏁":formatClock(remaining)}
+      modes={TOWER_MODES} mode={towerMode} onMode={setTowerMode} rows={towerRows} cutoff={cutoff}
+      selectedKey={selectedCarId} onSelect={(row)=>setSelectedCarId(row.carId)}
+      footer={<div className="border-t border-white/10 px-2.5 py-1 text-[9px] text-slate-500">{format}{cutoff!=null?` · top ${cutoff} go through`:""}</div>}/>}
+    conditions={<HudConditions title="Conditions" items={[
+      ["Air",Number.isFinite(Number(track.air_temp_c))?`${Number(track.air_temp_c).toFixed(0)}°C`:"—"],
+      ["Track",Number.isFinite(Number(track.track_temp_c))?`${Number(track.track_temp_c).toFixed(0)}°C`:"—"],
+      ["Rain",`${Math.round(Math.max(0,finite(track.rain_intensity,0))*100)}%`,finite(track.rain_intensity,0)>0.02?"text-sky-300":null],
+      ["Wet",`${Math.round(Math.max(0,finite(track.track_wetness,0))*100)}%`],
+      ["Grip",`${(evolution*100).toFixed(1)}%`],
+      ["On track",String(onTrackCount)],
+    ]}/>}
+    leftCard={card(playerCars[0])}
+    rightCard={card(playerCars[1])}
+    centre={<PlaybackBar playing={playing} onToggle={()=>setPlaying((value)=>!value)} speed={speed} speeds={SPEEDS}
+      onSpeed={setSpeed} simulating={simulating} onSimulate={()=>{setPlaying(false);setSimulating(true);}} finished={finished}>
+      {finished?<ActionButton tone="green" disabled={saving} onClick={confirm}>{saving?"Saving…":"Confirm classification"}</ActionButton>:null}
+    </PlaybackBar>}
+  />;
 }
