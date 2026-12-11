@@ -17,6 +17,7 @@ import {
   freshRaceTyre,
   raceTrackTempC,
 } from "./RaceResources.js";
+import { RACE_ENGINE_MODES } from "./RaceDriverModes.js";
 
 export const SESSION_STATE_KIND="timed_session";
 
@@ -24,6 +25,8 @@ export const SESSION_STATE_KIND="timed_session";
 export const SESSION_PHASE_PACE=Object.freeze({
   out:0.86,
   flying:1,
+  // Aborted lap: the driver backs off to cool the tyres and tries again.
+  cool:0.84,
   in:0.8,
 });
 // Track evolution: a green track is this much slower, recovering with rubber.
@@ -241,7 +244,7 @@ function currentRun(car){
 
 function isSlowPhase(car){
   const phase=car?.session?.phase;
-  return phase==="out"||phase==="in";
+  return phase==="out"||phase==="in"||phase==="cool";
 }
 
 function onTrack(car){
@@ -284,6 +287,73 @@ function sessionInterference(state,trackCars){
   return out;
 }
 
+// Traffic window: how far ahead / behind a car on track is looked at.
+const TRAFFIC_AHEAD_S=6;
+const TRAFFIC_BEHIND_S=4;
+
+function sessionCarRef(car,gapS){
+  return {carId:car.carId,driverId:car.driverId,teamId:car.teamId,
+    phase:car.session?.phase??"garage",gapS:round(gapS,1)};
+}
+
+/**
+ * Traffic around one car, for the pit wall.
+ * On track: nearest car ahead and behind (seconds at the session's lap pace)
+ * and whether the lap is clear. In the garage: how many cars will pass pit
+ * exit around the time the car would join if sent out now.
+ */
+export function sessionTrafficReport(state,carId){
+  const cars=state?.cars||[];
+  const car=cars.find((row)=>text(row.carId)===text(carId));
+  if(!car)return null;
+  const lengthM=Math.max(1,finite(state?.track?.lengthM,5000));
+  const lapMs=Math.max(20000,finite(state?.session?.lapEstimateMs,90000));
+  const lapSpeedMs=lengthM/(lapMs/1000);
+  const trackCars=cars.filter((row)=>row.carId!==car.carId&&onTrack(row));
+  const phase=car.session?.phase??"garage";
+  if(phase==="garage"||phase==="pit_exit"){
+    const exitM=finite(state?.session?.pit?.exitM,0);
+    const joinInS=phase==="pit_exit"
+      ?Math.max(0,(finite(car.session?.exitAtMs,0)-finite(state?.simulationTimeMs,0))/1000)
+      :PIT_EXIT_DELAY_MS/1000;
+    const atExit=[];
+    for(const other of trackCars){
+      const speed=Math.max(lapSpeedMs*0.6,finite(other.speedMs,lapSpeedMs));
+      const arrivalS=forwardGapM(lengthM,finite(other.distanceAlongLapM,0),exitM)/speed;
+      if(Math.abs(arrivalS-joinInS)<=TRAFFIC_AHEAD_S)atExit.push(sessionCarRef(other,arrivalS-joinInS));
+    }
+    atExit.sort((a,b)=>Math.abs(a.gapS)-Math.abs(b.gapS));
+    const flying=atExit.filter((row)=>row.phase==="flying").length;
+    return {
+      location:"garage",
+      carsOnTrack:trackCars.length,
+      atPitExit:atExit,
+      level:flying>=2||atExit.length>=4?"heavy":atExit.length?"some":"clear",
+    };
+  }
+  const position=finite(car.distanceAlongLapM,0);
+  let ahead=null;
+  let behind=null;
+  for(const other of trackCars){
+    const gapAheadS=forwardGapM(lengthM,position,finite(other.distanceAlongLapM,0))/lapSpeedMs;
+    const gapBehindS=forwardGapM(lengthM,finite(other.distanceAlongLapM,0),position)/lapSpeedMs;
+    if(gapAheadS>0&&gapAheadS<=TRAFFIC_AHEAD_S&&(!ahead||gapAheadS<ahead.gapS))ahead=sessionCarRef(other,gapAheadS);
+    if(gapBehindS>0&&gapBehindS<=TRAFFIC_BEHIND_S&&(!behind||gapBehindS<behind.gapS))behind=sessionCarRef(other,gapBehindS);
+  }
+  // A slow car close ahead or a car on a push lap closing from behind is
+  // what costs a flying lap.
+  const blocking=ahead&&(ahead.gapS<2||(ahead.phase!=="flying"&&ahead.gapS<4));
+  const closing=behind&&behind.phase==="flying"&&behind.gapS<2&&phase!=="flying";
+  return {
+    location:"track",
+    carsOnTrack:trackCars.length+1,
+    ahead,
+    behind,
+    // On the in lap traffic no longer matters.
+    level:phase==="in"?"in_lap":blocking?"heavy":ahead||closing?"some":"clear",
+  };
+}
+
 function applySessionCommands(state){
   const queue=Array.isArray(state?.commandQueue)?state.commandQueue:[];
   if(!queue.length)return {cars:state.cars,commandQueue:[],events:[]};
@@ -299,6 +369,7 @@ function applySessionCommands(state){
     const commands=byCar.get(text(car.carId));
     if(!commands)return car;
     let session={...car.session};
+    let resources=car.resources||{};
     for(const command of commands){
       if(command.type==="session_release"&&session.phase==="garage"){
         session.releaseRequested=true;
@@ -309,6 +380,19 @@ function applySessionCommands(state){
         }
       }else if(command.type==="session_box"){
         session.boxRequested=true;
+      }else if(command.type==="session_abort"&&session.phase==="flying"){
+        // Abandon the lap: no time, the rest of the lap is driven slowly and a
+        // new timed lap starts at the line.
+        session.phase="cool";
+        session.lapStartedAtMs=null;
+        session.lapSectorStartMs=null;
+        session.currentSectors=[];
+        session.abortedLaps=finite(session.abortedLaps,0)+1;
+      }else if(command.type==="session_engine"){
+        const engineMode=text(command.engineMode).toLowerCase();
+        if(Object.hasOwn(RACE_ENGINE_MODES,engineMode)){
+          resources={...resources,engineMode};
+        }
       }else if(command.type==="session_plan"&&Array.isArray(command.runs)){
         const done=(session.plan||[]).slice(0,session.runIndex);
         session.plan=[...done,...command.runs.map((row)=>({...row}))];
@@ -316,7 +400,7 @@ function applySessionCommands(state){
       events.push({type:"session_command",tick:state.tick,timeMs:state.simulationTimeMs,
         carIds:[car.carId],driverIds:[car.driverId],payload:{command:command.type}});
     }
-    return {...car,session};
+    return {...car,session,resources};
   });
   return {cars,commandQueue:[],events};
 }
@@ -358,10 +442,14 @@ function releaseFromGarage(state,car,nowMs){
       stintNumber:session.runIndex+1,
     });
   }
+  const engineMode=Object.hasOwn(RACE_ENGINE_MODES,text(run.engineMode))
+    ?text(run.engineMode)
+    :resources.engineMode;
   return {
     ...car,
     tyre,
     fuelKg,
+    resources:engineMode?{...resources,engineMode}:resources,
     session:{...session,phase:"pit_exit",releaseRequested:false,boxRequested:false,
       exitAtMs:nowMs+PIT_EXIT_DELAY_MS,flyingLapsDone:0},
   };
@@ -488,8 +576,10 @@ function resolveSessionTiming(state,previousCars,cars,stepMs){
           session.lapSectorStartMs=at;
           session.currentSectors=[];
         }
-      }else if(session.phase==="out"){
-        if(flagOut||session.boxRequested){
+      }else if(session.phase==="out"||session.phase==="cool"){
+        const allowanceDone=state.session.lapAllowance!=null&&
+          session.totalLaps+1>=state.session.lapAllowance;
+        if(flagOut||session.boxRequested||(session.phase==="cool"&&allowanceDone)){
           session.phase="in";
         }else{
           session.phase="flying";
@@ -659,7 +749,20 @@ export function runSessionToEnd(state,{maxSteps=200000}={}){
   return next;
 }
 
-/** Queue a session command (release, box, plan) for the next step. */
+/** Set a car's engine mode at once (also while the session is paused). */
+export function setSessionEngineMode(state,carId,engineModeInput){
+  const engineMode=text(engineModeInput).toLowerCase();
+  if(!state||state.kind!==SESSION_STATE_KIND||!Object.hasOwn(RACE_ENGINE_MODES,engineMode))return state;
+  let changed=false;
+  const cars=(state.cars||[]).map((car)=>{
+    if(text(car.carId)!==text(carId)||car?.resources?.engineMode===engineMode)return car;
+    changed=true;
+    return {...car,resources:{...(car.resources||{}),engineMode}};
+  });
+  return changed?{...state,cars}:state;
+}
+
+/** Queue a session command (release, box, abort, plan) for the next step. */
 export function queueSessionCommand(state,command){
   if(!state||state.kind!==SESSION_STATE_KIND)return state;
   return {...state,commandQueue:[...(state.commandQueue||[]),{...command}]};
