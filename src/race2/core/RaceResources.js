@@ -5,6 +5,7 @@
 // from real distance travelled, fuel burn from real distance, and temperatures
 // evolve on fixed time steps. Pit stops/refuelling are intentionally deferred.
 
+import { raceBattleModeOf, raceEngineModeOf } from "./RaceDriverModes.js";
 import {
   RACE_PACE_MODES,
   genericTyresForYear,
@@ -155,7 +156,9 @@ function initialFuel(input,inputCar){
     ?(lengthM*plannedStopLap)/1000
     :raceKm;
 
-  const worstNormalBurn=stintKm*burn*1.04*1.05;
+  // Enough for a whole race on Attack (×1.05) with the thirstiest engine.
+  // Pushing the engine as well is a choice that can run the car dry.
+  const worstNormalBurn=stintKm*burn*1.05*1.05;
   const reserve=Math.max(1.5,worstNormalBurn*0.03);
   const initial=worstNormalBurn+reserve;
   return {
@@ -246,7 +249,8 @@ export function canonicalTyreTemperatureTargetC(state,car){
   const acceleration=finite(car?.accelerationMs2,0);
   const cornerSeverity=clamp(finite(car?.effectiveCornerSeverity,0),0,1);
   const pace=paceModeOf(car);
-  const paceDelta=pace==="attack"?5:pace==="conserve"?-4:0;
+  // Pushing heats the tyres, but not so much that the heat cancels the gain.
+  const paceDelta=pace==="attack"?3:pace==="conserve"?-4:0;
 
   // A stationary tyre should cool toward the circuit rather than magically
   // heating to its optimum. Normal race speed supplies the baseline carcass
@@ -381,11 +385,12 @@ function updateTyre(state,previous,next,deltaM,stepMs){
 function updateFuel(state,previous,deltaM){
   const resources=previous?.resources||{};
   const pace=RACE_PACE_MODES[paceModeOf(previous)]||RACE_PACE_MODES.balanced;
-  const paceFuelMult=pace.id==="attack"?1.04:pace.id==="conserve"?0.96:1;
+  const paceFuelMult=pace.id==="attack"?1.05:pace.id==="conserve"?0.96:1;
+  const engineFuelMult=raceEngineModeOf(previous).fuelMultiplier;
   const power=clamp(finite(previous?.performance?.car?.power,70),0,100);
   const powerMult=0.95+(power/100)*0.10;
   const burnPerKm=Math.max(0,finite(resources?.fuelBurnKgPerKm,fuelBurnKgPerKmForYear(state?.track?.year)));
-  const used=burnPerKm*(Math.max(0,deltaM)/1000)*paceFuelMult*powerMult;
+  const used=burnPerKm*(Math.max(0,deltaM)/1000)*paceFuelMult*engineFuelMult*powerMult;
   return Math.max(0,finite(previous?.fuelKg,0)-used);
 }
 
@@ -403,7 +408,8 @@ function updateEngineTemperature(state,previous,next,stepMs){
     0,
     100
   );
-  const target=88+power*0.09+paceDelta+(ambient-28)*0.10-cooling+coolingDamage*0.12;
+  const engineDelta=raceEngineModeOf(previous).temperatureDeltaC;
+  const target=88+power*0.09+paceDelta+engineDelta+(ambient-28)*0.10-cooling+coolingDamage*0.12;
   const alpha=1-Math.exp(-dt/18);
   return clamp(current+(target-current)*alpha,55,135);
 }
@@ -454,7 +460,10 @@ export function raceResourcePerformance(car,state=null){
       :0;
 
   const pace=paceModeOf(car);
-  const paceFactor=pace==="attack"?1.007:pace==="conserve"?0.992:1;
+  // Attack must be clearly quicker than Balanced after its tyre heat:
+  // about 0.6 s on a 70 s lap, paid for in wear, fuel and temperature.
+  const paceFactor=(pace==="attack"?1.013:pace==="conserve"?0.992:1)*
+    raceBattleModeOf(car).paceMultiplier;
   const paceMultiplier=clamp(
     tyreFactor*(1-fuelMassPenalty)*(1-fuelStarvationPenalty)*(1-enginePenalty)*paceFactor,
     0.68,

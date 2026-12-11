@@ -1,5 +1,6 @@
 // Canonical simple passing: one physical core for live and fast simulation.
 // No battle-only speed multipliers or duplicate classification.
+import { raceBattleDriver, raceTeamHoldActive } from "./RaceDriverModes.js";
 import {hashSeed} from "../../core/random.js";
 import {
   nearestTrafficAhead,raceSlipstreamContext,raceTrafficPairKey,
@@ -60,7 +61,7 @@ export function raceBattlePaceMultiplier(){return 1;}
 
 /** Chance that a side-by-side moment ends in contact (aggression, defence, wet). */
 export function raceBattleContactProbability(state,a,b){
-  const att=a?.performance?.driver||{},def=b?.performance?.driver||{};
+  const att=raceBattleDriver(a),def=raceBattleDriver(b);
   const attackerAggression=Math.max(0,n(att.aggression,60)-50);
   const defenderAggression=Math.max(0,n(def.aggression,60)-50);
   const defenceSkill=n(def.defending,70);
@@ -70,7 +71,7 @@ export function raceBattleContactProbability(state,a,b){
 }
 
 function matchup(a,b){
-  const ad=a?.performance?.driver||{},dd=b?.performance?.driver||{};
+  const ad=raceBattleDriver(a),dd=raceBattleDriver(b);
   const ac=a?.performance?.car||{},dc=b?.performance?.car||{};
   const driverEdge=clamp(n(ad.overtaking,70)-n(dd.defending,70),-100,100);
   const carEdge=clamp(n(ac.race,70)-n(dc.race,70),-100,100);
@@ -121,7 +122,7 @@ export function raceOvertakeOpportunityFactors(state,a,b,{
   gapM=12,closingSpeedMs=2,towStrength=0,
 }={}){
   const diff=matchup(a,b);
-  const att=a?.performance?.driver||{},def=b?.performance?.driver||{};
+  const att=raceBattleDriver(a),def=raceBattleDriver(b);
   const attackerCompound=n(a?.tyre?.grip_index,75),defenderCompound=n(b?.tyre?.grip_index,75);
   const strategy=(c)=>String(c?.resources?.paceMode||"balanced")==="attack"?1:
     String(c?.resources?.paceMode||"balanced")==="conserve"?-1:0;
@@ -170,6 +171,7 @@ function opportunity(state,a,occupied,sectors){
   probe.defenderCarId=id(b);
   probe.gapM=round(nearest.gapM);
   if(!active(b))return no("defender_inactive");
+  if(raceTeamHoldActive(a,b))return no("team_hold_position");
   if(cooling(state,a,b))return no("recent_pair_cooldown");
   if(sectors.includes(n(a?.sector))||sectors.includes(n(b?.sector)))return no("local_yellow");
   if(occupied.has(id(b))||(b?.battle?.phase&&b.battle.phase!=="none"))return no("defender_battling");

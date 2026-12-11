@@ -6,6 +6,7 @@
 // detached RaceState incident fires and how its consequence is persisted.
 // Physical damage remains owned by CarDamageEngine.
 
+import { raceEngineModeOf } from "./RaceDriverModes.js";
 import { hashSeed } from "../../core/random.js";
 import { selectMechanicalFailureReason } from "../../domain/carReliability.js";
 import { damageFromIncident, mergeDamageStates } from "../../engine/CarDamageEngine.js";
@@ -390,7 +391,9 @@ function applyMechanicalFailures(state,cars){
     const fraction=movedFraction(state,previous,car);
     if(fraction<=0)continue;
 
-    const totalChance=clamp(car?.reliability?.mechanicalFailureChance,0,1);
+    const totalChance=clamp(
+      finite(car?.reliability?.mechanicalFailureChance,0)*raceEngineModeOf(car).failureMultiplier,0,1
+    );
     const probability=raceIncidentHazardProbability(totalChance,fraction);
     const roll=deterministicUnit(state,`mechanical:${car?.carId}:${state?.tick}`);
     if(roll>=probability)continue;
