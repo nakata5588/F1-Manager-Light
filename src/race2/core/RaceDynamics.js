@@ -13,6 +13,7 @@ import { raceTeamOrderPaceMultiplier } from "./RaceTeamOrders.js";
 import { raceBattlePaceMultiplier } from "./RacePassingSimple.js";
 import { raceControlPaceMultiplier } from "./RaceControlLifecycle.js";
 import { raceEngineModeOf } from "./RaceDriverModes.js";
+import { setupEffects, trackSetupOptimum } from "../../domain/carSetup.js";
 import {
   raceDriverFormMultiplier,
   raceLaunchAccelerationMultiplier,
@@ -75,6 +76,12 @@ function driverRaceScore(car){
   return clamp(finite(driverPerformance(car)?.raceScore,70),0,100);
 }
 
+// Car setup: straight speed, corner speed and traction (see domain/carSetup).
+export function raceCarSetupEffects(state,car){
+  const values=car?.performance?.car?.setup?.values??null;
+  return setupEffects(values,trackSetupOptimum(state?.track),state?.track?.year??state?.year);
+}
+
 function damagePaceMultiplier(state,car,rawTargetSpeedKmh){
   const paceLossS=Math.max(0,finite(car?.damage?.pace_loss_s_per_lap,0));
   if(paceLossS<=0)return 1;
@@ -111,8 +118,9 @@ export function raceTargetSpeedProfile(state,car){
   // Corner severity and braking distance — not a track-specific magic cap —
   // determine how much of it is physically reachable on a given circuit.
   // Engine mode moves top speed only (straights), not cornering.
+  const setup=raceCarSetupEffects(state,car);
   const straightTarget=eraStraightSpeedKmh(state?.track?.year)*straightFactor*
-    raceEngineModeOf(car).straightMultiplier;
+    raceEngineModeOf(car).straightMultiplier*setup.straightMultiplier;
 
   const handlingScore=chassis*0.55+race*0.20+driver*0.25;
   // Hairpin circuits may require lower retained corner speed than the former
@@ -155,7 +163,8 @@ export function raceTargetSpeedProfile(state,car){
   const resourcePerformance=raceResourcePerformance(car,state);
   const rawTargetSpeedKmh=Math.max(
     55,
-    straightTarget*(1-effectiveSeverity*(1-cornerRetention))
+    straightTarget*(1-effectiveSeverity*(1-cornerRetention))*
+      (1+(setup.cornerMultiplier-1)*effectiveSeverity)
   );
   const damageMultiplier=damagePaceMultiplier(state,car,rawTargetSpeedKmh);
   const controlPaceMultiplier=raceControlPaceMultiplier(state?.raceControlState?.mode);
@@ -216,6 +225,7 @@ export function raceAccelerationForTarget(state,car,targetSpeedKmh){
     const resourcePerformance=raceResourcePerformance(car,state);
     // Traction out of corners needs the chassis as well as the engine.
     const baseAcceleration=(3.2+power*0.02+chassis*0.015)*
+      raceCarSetupEffects(state,car).accelerationMultiplier*
       finite(resourcePerformance?.accelerationMultiplier,1)*
       raceLaunchAccelerationMultiplier(state,car);
     if(baseAcceleration<=0)return 0;
