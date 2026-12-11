@@ -60,7 +60,20 @@ function raceViewTyre(car){
     condition:finite(car.tyre.condition,null),
     temperature_c:finite(car.tyre.temperature_c,null),
     age_laps:finite(car.tyre.age_laps,null),
+    optimal_temperature_c:finite(car.tyre.optimal_temperature_c,null),
   };
+}
+
+// Tyres this car may switch to at a stop (for the pit wall's Box call).
+function raceViewTyreOptions(car){
+  const options=Array.isArray(car?.resources?.availableTyres)?car.resources.availableTyres:[];
+  return options
+    .filter((row)=>row?.tyre_id)
+    .map((row)=>({
+      tyre_id:text(row.tyre_id),
+      compound:row?.compound_name??row?.compound??null,
+      category:row?.category??"dry",
+    }));
 }
 
 function raceViewPitState(car){
@@ -385,6 +398,7 @@ export function projectRaceStateToRaceView(state){
         ?structuredClone(car.resources.strategy.forecast)
         :null,
       tyre:raceViewTyre(car),
+      tyre_options:raceViewTyreOptions(car),
       fuel_kg:finite(car?.fuelKg,null),
       engine_temperature:finite(car?.engineTemperature,null),
       damage_state:car?.damage??null,
