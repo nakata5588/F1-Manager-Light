@@ -400,6 +400,17 @@ export function projectRaceStateToRaceView(state){
       team_order:car?.commands?.teamOrder
         ?{...car.commands.teamOrder}
         :null,
+      engine_mode:text(car?.resources?.engineMode)||"normal",
+      battle_mode:text(car?.commands?.battleMode)||"normal",
+      hold_position:Boolean(car?.commands?.holdPosition),
+      // A player pit call that can still be withdrawn (car not in the pit lane).
+      pit_call:text(car?.resources?.strategy?.pitPlan)==="command"&&!car?.pitState?.active
+        ?{
+          lap:finite(car?.resources?.strategy?.plannedStopLap,null),
+          tyre_id:car?.resources?.strategy?.tyreChangeRequested?car?.resources?.strategy?.nextTyreId??null:null,
+          repair_components:car?.resources?.strategy?.repairComponentsRequested||[],
+        }
+        :null,
     };
   });
 
