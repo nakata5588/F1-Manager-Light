@@ -77,11 +77,14 @@ export function setupQuality(values,optimum,year){
     const delta=(clamp(values?.[id],0,100)-finite(optimum?.[id],50))/50;
     return sum+delta*delta;
   },0)/controls.length;
-  return round(clamp(1-error*1.6,0,1),4);
+  return round(clamp(1-error*4,0,1),4);
 }
 
-// Quality a team reaches with no recorded setup (AI and old saves).
-export const DEFAULT_SETUP_QUALITY=0.75;
+// Quality a competent team reaches after a normal practice: the reference
+// for AI teams and for weekends without a recorded setup. A team that runs
+// practice well beats it; one that starts from the engineer's first guess
+// (or gets the setup wrong) falls short of it.
+export const DEFAULT_SETUP_QUALITY=0.92;
 
 /**
  * Effect of a setup on the car: multipliers for straight-line speed,
