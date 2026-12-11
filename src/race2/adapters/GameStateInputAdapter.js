@@ -76,6 +76,12 @@ function normalizedDrivers(gs,entries){
       const teamOrderCompliance=teammateId
         ?teamOrderComplianceProfile(gs,driverId,teammateId,{teamId})
         :null;
+      // Practice confidence (live practice): steadier and fewer mistakes
+      // when the driver trusts the car, the opposite when he does not.
+      const confidence=finite(gs?.raceWeekendState?.car_setups?.[driverId]?.confidence,null);
+      const confidenceShift=confidence==null?0:(confidence-50)/50;
+      const consistency=finite(rating?.consistency,null);
+      const mistakes=finite(driverMistakePropensity(rating,{performanceEntries:driverPerformanceEntries(gs,driverId)})?.value,null);
       return {
         driverId,
         teamId,
@@ -89,11 +95,11 @@ function normalizedDrivers(gs,entries){
           conditionModifier:Number(Number(condition?.total||0).toFixed(3)),
           overtaking:finite(driverDerivedRating(rating,"overtaking"),null),
           defending:finite(driverDerivedRating(rating,"defending"),null),
-          mistakePropensity:finite(driverMistakePropensity(rating,{performanceEntries:driverPerformanceEntries(gs,driverId)})?.value,null),
+          mistakePropensity:mistakes==null?null:Math.max(0,mistakes-confidenceShift*4),
           raceIntelligence:finite(rating?.race_intelligence,60),
           aggression:finite(rating?.aggression??rating?.agression,null),
           tyreManagement:finite(rating?.tire_management,60),
-          consistency:finite(rating?.consistency,null),
+          consistency:consistency==null?null:Math.min(100,Math.max(0,consistency+confidenceShift*6)),
           wetSkill:finite(rating?.wet_skill,null),
           startLaunch:finite(rating?.start_launch,null),
           pressureHandling:finite(rating?.pressure_handling??rating?.mentality,null),

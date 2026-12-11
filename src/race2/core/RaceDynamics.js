@@ -77,9 +77,22 @@ function driverRaceScore(car){
 }
 
 // Car setup: straight speed, corner speed and traction (see domain/carSetup).
+// In the race only part of the gain survives (full fuel, worn tyres) unless
+// the team did long runs in practice: race_weight comes from practice.
 export function raceCarSetupEffects(state,car){
-  const values=car?.performance?.car?.setup?.values??null;
-  return setupEffects(values,trackSetupOptimum(state?.track),state?.track?.year??state?.year);
+  const setup=car?.performance?.car?.setup??null;
+  const effects=setupEffects(setup?.values??null,trackSetupOptimum(state?.track),state?.track?.year??state?.year);
+  const weight=String(state?.session?.type||"race")==="race"
+    ?clamp(finite(setup?.race_weight,1),0,1)
+    :1;
+  if(weight===1)return effects;
+  const scaled=(value)=>1+(value-1)*weight;
+  return {
+    ...effects,
+    straightMultiplier:scaled(effects.straightMultiplier),
+    cornerMultiplier:scaled(effects.cornerMultiplier),
+    accelerationMultiplier:scaled(effects.accelerationMultiplier),
+  };
 }
 
 function damagePaceMultiplier(state,car,rawTargetSpeedKmh){
