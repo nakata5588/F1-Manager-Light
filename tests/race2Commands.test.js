@@ -489,3 +489,61 @@ test("RW10E repairDamage normalizes to all currently damaged canonical component
     new Set(["front_wing","floor"])
   );
 });
+
+test("RW71 a player pit call can be withdrawn until the car turns into the pit lane",()=>{
+  let state=atDistance(runningState(),200);
+  state=queueRaceCommand(state,{driverId:"D1",type:"pit",payload:{tyreId:"hard",tyreChange:true},effectiveAtTick:0});
+  state=stepRaceState(state);
+  assert.equal(car(state).resources.strategy.pitPlan,"command");
+  assert.equal(car(state).pitState.active,false);
+
+  state=cancelRaceCommand(state,{driverId:"D1"});
+  assert.equal(car(state).resources.strategy.pitPlan,"no_stop","the replaced strategy comes back");
+  assert.equal(car(state).resources.strategy.plannedStopLap,null);
+  assert.ok(state.events.some((event)=>event.type==="command_cancelled"&&event.payload.reason==="pit_call_withdrawn"));
+
+  const later=runUntil(state,(row)=>car(row).completedLaps>=1);
+  assert.equal(car(later).pitState.active,false,"the car stays out");
+});
+
+test("RW71 a pit call cannot be withdrawn once the car is in the pit lane",()=>{
+  let state=atDistance(runningState(),898);
+  state=queueRaceCommand(state,{driverId:"D1",type:"pit",payload:{tyreId:"hard",tyreChange:true},effectiveAtTick:0});
+  state=stepRaceState(state);
+  assert.equal(car(state).pitState.active,true);
+  const after=cancelRaceCommand(state,{driverId:"D1"});
+  assert.equal(after,state);
+});
+
+test("RW71 engine and battle modes are canonical commands",()=>{
+  let state=runningState();
+  state=queueRaceCommand(state,{driverId:"D1",type:"engine",engineMode:"push",effectiveAtTick:0});
+  state=queueRaceCommand(state,{driverId:"D1",type:"overtake",battleMode:"defend",effectiveAtTick:0});
+  state=stepRaceState(state);
+  assert.equal(car(state).resources.engineMode,"push");
+  assert.equal(car(state).commands.battleMode,"defend");
+  const rejected=queueRaceCommand(state,{driverId:"D1",type:"engine",engineMode:"qualifying_bomb"});
+  assert.equal(rejected,state);
+});
+
+test("RW71 hold position stops team-mates racing each other",async()=>{
+  const {raceTeamHoldActive}=await import("../src/race2/core/RaceDriverModes.js");
+  let state=runningState({cars:2,sameTeam:true});
+  state=queueRaceCommand(state,{driverId:"D1",type:"team_order",teamOrder:"hold",effectiveAtTick:0});
+  state=stepRaceState(state);
+  assert.equal(car(state,"C1").commands.holdPosition,true);
+  assert.equal(raceTeamHoldActive(car(state,"C1"),car(state,"C2")),true);
+  state=queueRaceCommand(state,{driverId:"D1",type:"team_order",teamOrder:"release"});
+  state=stepRaceState(stepRaceState(state));
+  assert.equal(raceTeamHoldActive(car(state,"C1"),car(state,"C2")),false);
+});
+
+test("RW71 battle mode changes the wheel-to-wheel driver profile",async()=>{
+  const {raceBattleDriver}=await import("../src/race2/core/RaceDriverModes.js");
+  const base={performance:{driver:{aggression:50,overtaking:70,defending:70}}};
+  assert.equal(raceBattleDriver(base).aggression,50);
+  const attack=raceBattleDriver({...base,commands:{battleMode:"attack"}});
+  const defend=raceBattleDriver({...base,commands:{battleMode:"defend"}});
+  assert.ok(attack.aggression>50&&attack.overtaking>70);
+  assert.ok(defend.defending>70);
+});
