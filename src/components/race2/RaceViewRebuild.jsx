@@ -6,6 +6,7 @@ import {raceCarPresentationTransform,raceViewLateralUnitsPerMeter,raceViewPhysic
 import {pitLaneMixForPhase,pitLaneProgressForPhase} from "../../domain/racePitModel.js";
 import {raceViewPitBoxProgress} from "../../race2/view/RaceViewPresentation.js";
 import {TeamLogo} from "../entity/EntityVisuals.jsx";
+import {useGame} from "../../state/GameStore.js";
 
 const FOLLOW_ZOOM=9;
 const MIN_FOLLOW_ZOOM=2.5;
@@ -405,7 +406,73 @@ const ControlTower=React.memo(function ControlTower({
   </aside>;
 });
 
+// Segmented choice used by the race orders panel.
+function OrderChoice({label,value,options,onChange,disabled}){
+  return <div className="mb-2">
+    <div className="mb-1 text-[8px] font-black uppercase tracking-[0.12em] text-slate-500">{label}</div>
+    <div className="grid overflow-hidden rounded border border-white/10" style={{gridTemplateColumns:`repeat(${options.length},minmax(0,1fr))`}}>
+      {options.map(([id,text])=><button key={id} type="button" disabled={disabled}
+        onClick={()=>id!==value&&onChange(id)}
+        className={"px-1 py-1 text-[9px] font-black disabled:opacity-40 "+(id===value?"bg-amber-300 text-black":"bg-white/[0.03] text-slate-300 hover:bg-white/[0.08]")}>{text}</button>)}
+    </div>
+  </div>;
+}
+
+/**
+ * Orders for one of the player's cars: pace, engine mode, battle mode,
+ * team orders and the pit call (which can be withdrawn until pit entry).
+ * Orders go through the canonical race command queue.
+ */
+function RaceOrdersPanel({selected,cars,drivers,view}){
+  const setCommand=useGame((s)=>s.setRaceWeekendLiveCommand);
+  const cancelCommand=useGame((s)=>s.cancelRaceWeekendLiveCommand);
+  const [busy,setBusy]=useState(false);
+  const did=String(selected?.driver_id||"");
+  const tid=String(selected?.team_id||"");
+  const teammate=(cars||[]).find((car)=>String(car?.team_id||"")===tid&&String(car?.driver_id||"")!==did&&!car?.retired)||null;
+  const running=String(view?.status||"running")==="running"&&!selected?.retired;
+  const send=async(command)=>{
+    if(busy)return;
+    setBusy(true);
+    try{await setCommand?.({driverId:did,...command});}finally{setBusy(false);}
+  };
+  const withdraw=async()=>{
+    if(busy)return;
+    setBusy(true);
+    try{await cancelCommand?.({driverId:did,type:"pit"});}finally{setBusy(false);}
+  };
+  const disabled=busy||!running;
+  const pitCall=selected?.pit_call||null;
+  const fuelKg=Number(selected?.fuel_kg);
+  const lapsLeft=Math.max(0,finite(view?.total_laps,0)-finite(selected?.lap,1)+1);
+  return <div className="mt-3 border-t border-white/10 pt-2.5">
+    <div className="mb-2 text-[10px] font-black uppercase tracking-[0.14em] text-amber-200">Race orders</div>
+    <OrderChoice label="Pace" value={String(selected?.current_pace||"balanced")} disabled={disabled}
+      options={[["conserve","Conserve"],["balanced","Balanced"],["attack","Attack"]]}
+      onChange={(paceMode)=>send({type:"pace",paceMode})}/>
+    <OrderChoice label="Engine" value={String(selected?.engine_mode||"normal")} disabled={disabled}
+      options={[["save","Save"],["normal","Normal"],["push","Push"]]}
+      onChange={(engineMode)=>send({type:"engine",engineMode})}/>
+    <OrderChoice label="Wheel-to-wheel" value={String(selected?.battle_mode||"normal")} disabled={disabled}
+      options={[["defend","Defend"],["normal","Normal"],["attack","Attack"]]}
+      onChange={(battleMode)=>send({type:"overtake",battleMode})}/>
+    {teammate?<OrderChoice label="Team" value={selected?.hold_position?"hold":"release"} disabled={disabled}
+      options={[["release","Free to race"],["hold","Hold positions"]]}
+      onChange={(teamOrder)=>send({type:"team_order",teamOrder})}/>:null}
+    <div className="mt-1 text-[9px] leading-relaxed text-slate-500">
+      Attack and push cost tyres, fuel and engine heat; push also raises the risk of an engine failure.
+      {Number.isFinite(fuelKg)&&lapsLeft>0?` ${fuelKg.toFixed(1)} kg of fuel for ${lapsLeft} laps.`:""}
+    </div>
+    {pitCall?<div className="mt-2 flex items-center justify-between gap-2 rounded border border-cyan-300/25 bg-cyan-400/[0.06] px-2 py-1.5">
+      <span className="text-[9px] font-bold text-cyan-100">Boxing{Number.isFinite(Number(pitCall.lap))?` lap ${pitCall.lap}`:""}</span>
+      <button type="button" disabled={disabled} onClick={withdraw}
+        className="rounded bg-white/10 px-2 py-0.5 text-[9px] font-black text-slate-100 hover:bg-white/20 disabled:opacity-40">Stay out</button>
+    </div>:null}
+  </div>;
+}
+
 const InfoRail=React.memo(function InfoRail({view,cars,drivers,selectedDriverId,forecastMessage=""}){
+  const playerTeamId=useGame((s)=>String(s.gameState?.team?.team_id??s.gameState?.team?.id??""));
   const selectedIndex=(cars||[]).findIndex((car)=>String(car?.driver_id||"")===String(selectedDriverId||""));
   const selected=selectedIndex>=0?cars[selectedIndex]:null;
   const behind=selectedIndex>=0?cars[selectedIndex+1]||null:null;
@@ -454,6 +521,9 @@ const InfoRail=React.memo(function InfoRail({view,cars,drivers,selectedDriverId,
         {teamOrder?metric("Team order",String(teamOrder.order||"yield").toUpperCase()):null}
         {pendingCommand?metric("Pending",String(pendingCommand.type||"command").toUpperCase()):null}
         {selected?.retired?metric("DNF",String(selected.retirement_reason||"retired").replaceAll("_"," ").toUpperCase()):null}
+        {playerTeamId&&String(selected?.team_id||"")===playerTeamId&&!selected?.retired
+          ?<RaceOrdersPanel selected={selected} cars={cars} drivers={drivers} view={view}/>
+          :null}
       </>:<div className="text-[10px] leading-relaxed text-slate-500">Select a driver from the timing tower or track to show live KPIs.</div>}
     </div>
   </aside>;
