@@ -26,6 +26,7 @@ import { advanceRaceResources } from "./RaceResources.js";
 import { applyAutomaticCanonicalRedFlagWork } from "./RaceRedFlagWork.js";
 import { advanceRacePitStops } from "./RacePitStops.js";
 import { planCanonicalPitStrategies } from "./RacePitStrategy.js";
+import { applyRaceAIManagement } from "./RaceAIManager.js";
 import { applyDueRaceCommands } from "./RaceCommands.js";
 import { advanceRetirementTrackside, resolveRaceIncidents } from "./RaceIncidents.js";
 import { advanceRaceConditions, trackStateFromWeatherRow } from "./RaceConditions.js";
@@ -364,7 +365,8 @@ export function stepRaceState(state,{onStepDiagnostic=null,diagnosticSampleEvery
   }
 
   const commands=applyDueRaceCommands(state);
-  const strategyCars=planCanonicalPitStrategies(state,commands.cars);
+  // AI teams review pace, engine and wheel-to-wheel orders once per lap.
+  const strategyCars=applyRaceAIManagement(state,planCanonicalPitStrategies(state,commands.cars));
   const workingState={
     ...state,
     cars:strategyCars,

@@ -138,11 +138,21 @@ export function fuelBurnKgPerKmForYear(yearInput){
   return 0.36;
 }
 
-function initialFuel(input,inputCar){
+// Engine fuel efficiency (team_engines.fuel_efficiency, ~60-95) and the
+// driver's ERS / fuel management shift the burn rate a few percent either way.
+export function raceFuelBurnMultiplier(inputCar,driver){
+  const efficiency=finite(inputCar?.performance?.fuelEfficiency,null);
+  const management=finite(driver?.performance?.fuelManagement,null);
+  const engine=efficiency==null?1:1+(75-Math.max(40,Math.min(100,efficiency)))*0.002;
+  const driving=management==null?1:1+(60-Math.max(20,Math.min(100,management)))*0.0008;
+  return Math.max(0.9,Math.min(1.1,engine*driving));
+}
+
+function initialFuel(input,inputCar,driver=null){
   const lengthM=Math.max(1,finite(input?.track?.lengthM,5000));
   const laps=Math.max(1,Math.round(finite(input?.track?.laps,61)));
   const raceKm=(lengthM*laps)/1000;
-  const burn=fuelBurnKgPerKmForYear(input?.year??input?.track?.year);
+  const burn=fuelBurnKgPerKmForYear(input?.year??input?.track?.year)*raceFuelBurnMultiplier(inputCar,driver);
   const refuellingAllowed=Boolean(input?.rules?.race?.refuelling_allowed);
   const plannedStopLap=Math.max(
     0,
@@ -173,7 +183,7 @@ function initialFuel(input,inputCar){
   };
 }
 export function initialRaceResources(input,inputCar,driver){
-  const fuel=initialFuel(input,inputCar);
+  const fuel=initialFuel(input,inputCar,driver);
   const tyre=initialTyre(input,inputCar,driver);
   const drySpecificationLocked=Boolean(
     inputCar?.resourceSetup?.strategy?.drySpecificationLocked&&tyre.category==="dry"
