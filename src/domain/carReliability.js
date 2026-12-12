@@ -198,6 +198,8 @@ export function mechanicalFailureChance(profile,{
   programmeRisk=1,
   weatherRisk=1,
   fatigue=0,
+  eraMechanicalRate=null,
+  seasonReliability=null,
 }={}){
   const reliability=clamp(num(profile?.reliability,0.75),0.20,0.995);
   const unreliability=1-reliability;
@@ -210,6 +212,17 @@ export function mechanicalFailureChance(profile,{
   if(session==="qualifying"){
     chance=(0.004+unreliability*0.095)*num(riskMultiplier,1)+fatiguePenalty*0.55;
     return Math.max(0.002,Math.min(0.16,chance));
+  }
+  // Era-calibrated race failures: the season's historical mechanical DNF
+  // share, spread by how much less (or more) reliable this car is than the
+  // season's average car.
+  const eraRate=num(eraMechanicalRate,NaN);
+  const season=seasonReliability==null||seasonReliability===""?NaN:Number(seasonReliability);
+  const seasonUnreliability=1-season;
+  if(Number.isFinite(eraRate)&&eraRate>0&&Number.isFinite(season)&&season>0&&season<1){
+    const relative=Math.max(0.35,Math.min(2.4,unreliability/Math.max(0.02,seasonUnreliability)));
+    chance=eraRate*relative*num(riskMultiplier,1)+fatiguePenalty;
+    return Math.max(0.01,Math.min(0.75,chance));
   }
   chance=unreliability*0.68*num(riskMultiplier,1)+fatiguePenalty;
   return Math.max(0.015,Math.min(0.36,chance));

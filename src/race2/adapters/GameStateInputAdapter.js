@@ -7,12 +7,13 @@ import { driverPerformanceEntries } from "../../domain/driverForm.js";
 import { teamOrderComplianceProfile } from "../../domain/driverRelationshipConsequences.js";
 import { managerGameplayEffects } from "../../domain/managerProfile.js";
 import { tyresForTeam } from "../../domain/raceTyreModel.js";
-import { carReliabilityProfile } from "../../domain/carReliability.js";
+import { carReliabilityProfile, mechanicalFailureChance } from "../../domain/carReliability.js";
+import { eraRaceAttrition, seasonAverageReliability } from "../../domain/raceAttrition.js";
+import { driverCondition } from "../../domain/driverRating.js";
 import {
   accidentConditionalRetirementChance,
   accidentIncidentChance,
   buildTrackWeatherTimeline,
-  mechanicalRetirementChance,
   raceControlRulesForYear,
 } from "../../engine/RaceControlEngine.js";
 import { buildTrackModel } from "../track/TrackModel.js";
@@ -160,6 +161,18 @@ function carWeekendOffset(gs,entry,playerTeamId){
   return Math.round((fit+synergy)*1000)/1000;
 }
 
+// RW2 mechanical risk: the season's historical mechanical DNF share
+// (domain/raceAttrition), spread by this car's reliability against the
+// season average. The legacy race paths keep their own calibration.
+function raceMechanicalFailureChance(gs,driverId,profile){
+  return mechanicalFailureChance(profile,{
+    session:"race",
+    fatigue:finite(driverCondition(gs,driverId)?.fatigue,0),
+    eraMechanicalRate:eraRaceAttrition(gs?.activeYear)?.mechanical??null,
+    seasonReliability:seasonAverageReliability(gs),
+  });
+}
+
 function normalizedCars(gs,entries){
   const seen=new Set();
   const cars=[];
@@ -175,7 +188,7 @@ function normalizedCars(gs,entries){
     const tyreOptions=tyresForTeam(gs,entry.teamId,{year:gs?.raceWeekendState?.year??gs?.activeYear,trackId:gs?.raceWeekendState?.track_id}).map((row)=>({tyre_id:text(row?.tyre_id??row?.id)||null,supplier:row?.supplier??null,compound_name:row?.compound_name??row?.compound??row?.name??null,category:row?.category??"dry",grip_index:finite(row?.grip_index,75),wear_rate:finite(row?.wear_rate,0.018),warmup_time_s:finite(row?.warmup_time_s,2.5),wet_efficiency:finite(row?.wet_efficiency,null)})).filter((row)=>row.tyre_id);
     const incidentRow=entry.driverId?{driver:{driver_id:entry.driverId}}:null;
     const reliabilityProfile=entry.driverId?carReliabilityProfile(gs,entry.teamId,entry.driverId,{carOverride:car}):null;
-    const reliability=entry.driverId?{profile:cloneRaceContractValue(reliabilityProfile),mechanicalFailureChance:finite(mechanicalRetirementChance(gs,incidentRow,{teamIdOverride:entry.teamId,reliabilityProfileOverride:reliabilityProfile}),0),accidentIncidentChance:finite(accidentIncidentChance(gs,incidentRow),0),accidentConditionalRetirementChance:finite(accidentConditionalRetirementChance(gs,incidentRow),0)}:null;
+    const reliability=entry.driverId?{profile:cloneRaceContractValue(reliabilityProfile),mechanicalFailureChance:finite(raceMechanicalFailureChance(gs,entry.driverId,reliabilityProfile),0),accidentIncidentChance:finite(accidentIncidentChance(gs,incidentRow),0),accidentConditionalRetirementChance:finite(accidentConditionalRetirementChance(gs,incidentRow),0)}:null;
     seen.add(entry.carId);
     cars.push({carId:entry.carId,driverId:entry.driverId||null,teamId:entry.teamId,kind:car?.kind??null,state:cloneRaceContractValue(car),reliability:cloneRaceContractValue(reliability),resourceSetup:{strategy:cloneRaceContractValue({startTyreId:selection?.start_tyre_id??null,nextTyreId:selection?.next_tyre_id??null,drySpecificationLocked:Boolean(gs?.raceWeekendState?.race_strategy?.rules_snapshot?.dry_specification_locked),paceMode:selection?.pace_mode??"balanced",fuelPlan:selection?.fuel_plan??null,pitPlan:selection?.pit_plan??null,plannedStopLap:finite(selection?.planned_stop_lap,null),aiControlled:Boolean(entry.teamId&&entry.teamId!==playerTeamId)}),pitCrew:cloneRaceContractValue(managerAdjustedPitCrew(gs,entry.teamId,gs?.raceStrategyWorld?.pitCrews?.[entry.teamId]??null)),tyres:cloneRaceContractValue(tyreOptions)},performance:{overall:finite(performance?.overall,70),qualifying:finite(performance?.qualifying,70)+finite(setup?.qualifying_bonus,0)+offset,race:finite(performance?.race,70)+finite(setup?.race_bonus,0)+offset,reliability:finite(performance?.reliability,75),chassis:finite(performance?.chassis,70),power:finite(performance?.power,70),fuelEfficiency:finite(performance?.source?.engine?.fuel_efficiency,null),technicalDelta:cloneRaceContractValue(performance?.technical_delta||{}),wearPenalty:cloneRaceContractValue(performance?.wear_penalty||{}),setup:cloneRaceContractValue(setup)}});
   }
