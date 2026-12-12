@@ -645,7 +645,38 @@ function updateSponsorRelationships(next) {
   return next;
 }
 
-export function awardRaceBonuses(next, race, gpName) {
+// Prize money from the season's financial rules: per constructor point the
+// team scored at this race, plus the win bonus. One transaction per race,
+// keyed by season and date, so finalising twice never pays twice.
+function prizeMoneyRule(gs, year) {
+  const rows = Array.isArray(gs?.financialRules) && gs.financialRules.length ? gs.financialRules : (gs?.dbFinancialRules || []);
+  return rows.find((row) => {
+    const from = Number(row?.year_from ?? row?.year ?? -Infinity);
+    const to = Number(row?.year_to ?? row?.year ?? Infinity);
+    return year >= from && year <= to;
+  }) || null;
+}
+
+function prizeMoneyTransaction(gs, classification, { teamId, year, today, gpName }) {
+  const rule = prizeMoneyRule(gs, year);
+  if (!rule || !Array.isArray(classification)) return null;
+  const perPoint = Number(rule.prize_money_per_point) || 0;
+  const winBonus = Number(rule.win_bonus) || 0;
+  const rows = classification.filter((row) => String(row?.team_id ?? "") === String(teamId));
+  const points = rows.reduce((sum, row) => sum + (Number(row?.constructor_points ?? row?.points) || 0), 0);
+  const won = rows.some((row) => Number(row?.position) === 1 && !row?.retired);
+  const amount = Math.round(points * perPoint + (won ? winBonus : 0));
+  if (amount <= 0) return null;
+  return {
+    id: `tx_prize_${year}_${today}`,
+    category: "Prize Money",
+    desc: `Prize money @ ${gpName} — ${points} pt${points === 1 ? "" : "s"}${won ? " + win bonus" : ""}`,
+    amount,
+    sig: `prize:${teamId}:${year}:${today}`,
+  };
+}
+
+export function awardRaceBonuses(next, race, gpName, classification = null) {
   const year = Number(next.activeYear);
   const teamId = getTeamId(next.team || {});
   const today = clampISO(next.currentDateISO);
@@ -729,6 +760,21 @@ export function awardRaceBonuses(next, race, gpName) {
   }
 
   let paid=next;
+  const prize=prizeMoneyTransaction(next,classification,{teamId,year,today,gpName});
+  if(prize){
+    paid=applyFinanceTransaction(paid,{
+      teamId,
+      amount:prize.amount,
+      category:prize.category,
+      subtype:"prize_money",
+      desc:prize.desc,
+      sig:prize.sig,
+      id:prize.id,
+      source:"race_result",
+      sourceId:[year,today,gpName].join(":"),
+      dateISO:today,
+    });
+  }
   for(const tx of [...txPilot,...txSponsor]){
     const subtype=String(tx.sig||"").startsWith("bonusDwin:")
       ?"driver_win_bonus"
@@ -1245,7 +1291,7 @@ export async function runRaceWeekend(gs, {
     resultKey,
   };
 
-  const afterBonuses = awardRaceBonuses(next, race, gpName);
+  const afterBonuses = awardRaceBonuses(next, race, gpName, evaluatedResultEntry.classification);
   const afterRelations = updateSponsorRelationships(afterBonuses);
   const afterTeamMorale = applyRaceTeamMorale(afterRelations, { gp, race:evaluatedResultEntry.classification });
   const afterTeamReputation = applyRaceTeamReputation(afterTeamMorale, { gp, race:evaluatedResultEntry.classification });
