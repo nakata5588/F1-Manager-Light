@@ -54,7 +54,7 @@ function retirementCutoff(plan,driverId,totalLaps){
     completedLaps:Math.max(0,Math.min(laps,sector>=3?lap:lap-1)),
   };
 }
-const canon=(v)=>String(v??"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim();
+const canon=(v)=>String(v??"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]+/g," ").trim();
 
 export { RACE_PACE_MODES, tyreConditionEffects, tyresForTeam, legalTyresForChosenDrySpecification };
 
@@ -64,7 +64,7 @@ export const PIT_PLANS=Object.freeze({
   one_stop:{id:"one_stop",label:"Planned one-stop"},
 });
 
-export function raceStrategyRulesForYear(yearInput){
+function eraRaceStrategyRules(yearInput){
   const year=Number(yearInput)||1980;
   if(year<=1981)return {
     era_id:"classic_non_stop",
@@ -134,6 +134,30 @@ export function raceStrategyRulesForYear(yearInput){
     default_pit_plan:"one_stop",
     undercut_strength:1,
     notes:"Dry races require two dry specifications; in-race refuelling is unavailable.",
+  };
+}
+
+// The season's `rules` table may set refuelling explicitly. A non-null value
+// overrides the era default; null (most seasons today) keeps the era rule.
+export function raceStrategyRulesForYear(yearInput,gs=null){
+  const era=eraRaceStrategyRules(yearInput);
+  const year=Number(yearInput)||1980;
+  const rows=Array.isArray(gs?.rules)&&gs.rules.length?gs.rules:(Array.isArray(gs?.dbRules)?gs.dbRules:[]);
+  const row=rows.find((r)=>{
+    const from=Number(r?.year_from??r?.year??NaN);
+    const to=Number(r?.year_to??r?.year??NaN);
+    return Number.isFinite(from)&&year>=from&&year<=(Number.isFinite(to)?to:from);
+  });
+  const raw=row?.refueling_allowed??row?.refuelling_allowed;
+  if(raw==null||raw==="")return era;
+  const allowed=raw===true||raw===1||/^(1|true|yes|sim)$/i.test(String(raw));
+  if(allowed===Boolean(era.refuelling_allowed))return era;
+  return {
+    ...era,
+    refuelling_allowed:allowed,
+    refuelling_style:allowed?"optional":"prohibited",
+    default_pit_plan:allowed?(era.default_pit_plan==="no_stop"?"one_stop":era.default_pit_plan):"no_stop",
+    rules_source:"season_rules",
   };
 }
 
@@ -560,7 +584,7 @@ function defaultStrategy(gs,entry,weather,track,rules){
 
 export function createRaceStrategyState(gs,{gp={},raceEntryState=gs?.raceEntryState}={}){
   const worldGs=ensureRaceStrategyWorld(gs);
-  const rules=raceStrategyRulesForYear(worldGs?.activeYear??gp?.year);
+  const rules=raceStrategyRulesForYear(worldGs?.activeYear??gp?.year,worldGs);
   const track=raceTrackProfile(worldGs,gp);
   const weather=buildRaceWeatherSnapshot(worldGs,gp,track);
   const selections={};
@@ -596,7 +620,7 @@ export function refreshPlayerRaceStrategyFromForecast(gs){
   const existing=weekend?.race_strategy;
   if(!weekend||!existing)return gs;
   const track=existing.track_snapshot||raceTrackProfile(gs,{});
-  const rules=existing.rules_snapshot||raceStrategyRulesForYear(gs?.activeYear);
+  const rules=existing.rules_snapshot||raceStrategyRulesForYear(gs?.activeYear,gs);
   const playerTeam=teamId(gs?.team||{});
   const forecast=raceForecastForTeam(gs,playerTeam);
   if(!forecast)return gs;
@@ -635,7 +659,7 @@ export function setRaceStrategySelection(gs,{driverId,patch={}}={}){
   const tid=String(current.team_id||"");
   const options=tyresForTeam(gs,tid,{year:gs?.activeYear,trackId:weekend?.track_id});
   const validTyreIds=new Set(options.map(tyreId));
-  const rules=existing.rules_snapshot||raceStrategyRulesForYear(gs?.activeYear);
+  const rules=existing.rules_snapshot||raceStrategyRulesForYear(gs?.activeYear,gs);
   const track=existing.track_snapshot||raceTrackProfile(gs,{});
   const next={...current};
 
@@ -776,7 +800,7 @@ export function simulateManagedRace(gs,{gp={},grid=[],ratings=gs?.driverRatings|
     strategyState={...strategyState,race_control_plan:raceControlPlan};
   }
 
-  const rules=strategyState.rules_snapshot||raceStrategyRulesForYear(working?.activeYear);
+  const rules=strategyState.rules_snapshot||raceStrategyRulesForYear(working?.activeYear,working);
   const track=strategyState.track_snapshot||raceTrackProfile(working,gp);
   const weather=strategyState.weather_snapshot||buildRaceWeatherSnapshot(working,gp,track);
   const gpId=String(gp?.gp_id??gp?.id??gp?.track_id??`round_${Number(roundIndex)+1}`);
