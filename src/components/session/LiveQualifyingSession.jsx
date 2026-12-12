@@ -188,6 +188,7 @@ function QualiCard({car,state,drivers,onRelease,onBox,onAbort,onLaps,laps,tyreCh
         <div className="truncate text-[13px] font-black text-slate-50">{position?<span className="mr-1.5 text-slate-400">P{position}</span>:null}{driverName(drivers,car.driverId)}</div>
         <div className={"text-[9px] font-black tracking-[0.14em] "+(PHASE_CLASS[phase]||"text-slate-400")}>
           {PHASE_LABEL[phase]||phase.toUpperCase()}{car?.session?.boxRequested&&phase!=="in"?" · BOX THIS LAP":""}
+          {car?.session?.engineFailure?<span className="text-rose-400"> · ENGINE FAILURE</span>:null}
         </div>
       </div>
       <div className="text-right text-[10px] text-slate-400">
