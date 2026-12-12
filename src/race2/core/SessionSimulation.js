@@ -38,6 +38,9 @@ const SLOW_CAR_LATERAL_OFFSET_M=1.6;
 const PIT_EXIT_DELAY_MS=12000;
 // After the flag, cars still out get this long to return.
 const FLAG_GRACE_MS=6*60*1000;
+// Engine push in a timed session: a qualifying engine runs hotter than in a
+// race, so each push lap carries this multiple of a race lap's failure risk.
+const SESSION_PUSH_FAILURE_FACTOR=3;
 
 const finite=(value,fallback=0)=>{
   if(value===null||value===undefined||value==="")return fallback;
@@ -95,13 +98,17 @@ export function sessionLapEstimateMs(track){
  */
 export function defaultSessionRunPlan({
   seed,carId,teamId,durationMs,lapEstimateMs,kind="qualifying",
-  singleLap=false,lapAllowance=null,
+  singleLap=false,lapAllowance=null,aiEngineModes=false,
 }={}){
   const duration=Math.max(60000,finite(durationMs,3600000));
   const lapMs=Math.max(30000,finite(lapEstimateMs,90000));
+  // AI teams turn the engine up for their qualifying attempt that counts:
+  // the single lap, or the last run of the session.
+  const qualifyingPush=aiEngineModes&&kind==="qualifying";
   if(singleLap){
     const order=unit(seed,`single:${carId}`);
-    return [{releaseAtMs:Math.round(duration*0.05+order*duration*0.6),flyingLaps:1,fuelLaps:3,tyre:"new"}];
+    return [{releaseAtMs:Math.round(duration*0.05+order*duration*0.6),flyingLaps:1,fuelLaps:3,tyre:"new",
+      ...(qualifyingPush?{engineMode:"push"}:{})}];
   }
   const flyingLaps=kind==="practice"?6:2;
   const runLaps=flyingLaps+2;
@@ -126,7 +133,11 @@ export function defaultSessionRunPlan({
       tyre:"new",
     });
   }
-  return plan.sort((a,b)=>a.releaseAtMs-b.releaseAtMs);
+  plan.sort((a,b)=>a.releaseAtMs-b.releaseAtMs);
+  if(qualifyingPush){
+    plan.forEach((run,index)=>{run.engineMode=index===plan.length-1?"push":"normal";});
+  }
+  return plan;
 }
 
 /**
@@ -206,6 +217,7 @@ export function createSessionState(input,{
     const plan=runPlans?.[car.carId]??defaultSessionRunPlan({
       seed:raceState.seed,carId:car.carId,teamId:car.teamId,
       durationMs,lapEstimateMs,kind,singleLap,lapAllowance,
+      aiEngineModes:playerTeamId==null||text(car.teamId)!==text(playerTeamId),
     });
     return initialSessionCar(car,{plan,geometry,kind});
   });
@@ -423,6 +435,7 @@ function releaseFromGarage(state,car,nowMs){
   const session=car.session;
   if(session.phase!=="garage")return car;
   if(state.session.chequeredAtMs!=null)return car;
+  if(session.engineFailure)return car;
   const run=currentRun(car);
   if(!run)return car;
   if(!session.releaseRequested&&nowMs<finite(run.releaseAtMs,Infinity))return car;
@@ -494,6 +507,20 @@ function crossingTimeMs(nowMs,stepMs,from,to,boundary){
   return nowMs+clamp((boundary-from)/span,0,1)*stepMs;
 }
 
+/**
+ * Engine failure on a push lap (deterministic per car and lap). The lap that
+ * was just completed still counts; the car limps back and takes no further
+ * part in the session.
+ */
+function sessionPushFailure(state,car,session){
+  if(String(car?.resources?.engineMode||"normal")!=="push")return false;
+  if(session.phase!=="flying")return false;
+  const raceFailure=clamp(finite(car?.reliability?.mechanicalFailureChance,0.15),0,0.6);
+  const raceLaps=Math.max(20,finite(state?.track?.laps,50));
+  const perLap=raceFailure/raceLaps*(RACE_ENGINE_MODES.push.failureMultiplier-1)*SESSION_PUSH_FAILURE_FACTOR;
+  return unit(state.seed,`push_failure:${car.carId}:${session.totalLaps}`)<perLap;
+}
+
 /** Timing, run phases and garage returns after the physical step. */
 function resolveSessionTiming(state,previousCars,cars,stepMs){
   const nowMs=finite(state.simulationTimeMs,0);
@@ -536,6 +563,7 @@ function resolveSessionTiming(state,previousCars,cars,stepMs){
       newLaps+=1;
       session.totalLaps=finite(session.totalLaps,0)+1;
       const flagOut=chequered!=null&&at>=chequered;
+      const pushFailure=sessionPushFailure(state,next,session);
       if(session.phase==="flying"&&session.lapStartedAtMs!=null){
         const lapMs=round(at-session.lapStartedAtMs,3);
         const sectors=[...session.currentSectors];
@@ -569,7 +597,12 @@ function resolveSessionTiming(state,previousCars,cars,stepMs){
         const runDone=session.flyingLapsDone>=Math.max(1,finite(run?.flyingLaps,1));
         const allowanceDone=state.session.lapAllowance!=null&&
           session.totalLaps+1>=state.session.lapAllowance;
-        if(runDone||flagOut||session.boxRequested||allowanceDone){
+        if(pushFailure){
+          session.phase="in";
+          session.engineFailure=true;
+          events.push({type:"session_engine_failure",tick:state.tick,timeMs:round(at,3),
+            carIds:[car.carId],driverIds:[car.driverId],payload:{lap:lapNumber}});
+        }else if(runDone||flagOut||session.boxRequested||allowanceDone){
           session.phase="in";
         }else{
           session.lapStartedAtMs=at;
