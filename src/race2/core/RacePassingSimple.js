@@ -112,9 +112,10 @@ const cooling=(state,a,b)=>{
   if([...attacker,...defender].some(v=>v===null))return false;
   const ownMean=(attacker[0]+attacker[1])/2;
   const otherMean=(defender[0]+defender[1])/2;
-  // Half a second advantage over two completed laps: avoid corner/tow
-  // oscillations becoming repeat passes. No added speed or fake positions.
-  return ownMean+500>=otherMean;
+  // A full second a lap over two completed laps: smaller gaps are corner
+  // and tow oscillations, which turned into pass-and-repass churn (about a
+  // quarter of all position passes at 0.5 s). No added speed or fake positions.
+  return ownMean+1000>=otherMean;
 };
 
 // One source for the small opportunity scoring calculation and diagnostics.
