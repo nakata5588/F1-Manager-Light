@@ -81,7 +81,8 @@ function driverRaceScore(car){
 // the team did long runs in practice: race_weight comes from practice.
 export function raceCarSetupEffects(state,car){
   const setup=car?.performance?.car?.setup??null;
-  const effects=setupEffects(setup?.values??null,trackSetupOptimum(state?.track),state?.track?.year??state?.year);
+  const effects=setupEffects(setup?.values??null,trackSetupOptimum(state?.track),state?.track?.year??state?.year,
+    {quality:setup?.quality_factor??null});
   const weight=String(state?.session?.type||"race")==="race"
     ?clamp(finite(setup?.race_weight,1),0,1)
     :1;

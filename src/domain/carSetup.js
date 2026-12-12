@@ -90,9 +90,13 @@ export const DEFAULT_SETUP_QUALITY=0.92;
  * Effect of a setup on the car: multipliers for straight-line speed,
  * corner speed and acceleration. `values` null means an average setup.
  */
-export function setupEffects(values,optimum,year){
+export function setupEffects(values,optimum,year,{quality:qualityOverride=null}={}){
   const controls=setupControlsForYear(year);
-  const quality=values?setupQuality(values,optimum,year):DEFAULT_SETUP_QUALITY;
+  // Without slider values (simulated practice) the practice result gives the
+  // quality directly; with neither, an average setup.
+  const quality=values
+    ?setupQuality(values,optimum,year)
+    :clamp(finite(qualityOverride,DEFAULT_SETUP_QUALITY),0,1);
   // Imperfect setups lose grip: up to 4% corner speed at zero quality.
   // Normalised so an average setup (DEFAULT_SETUP_QUALITY) is exactly 1:
   // the calibrated pace model is unchanged for teams with no setup data.
@@ -115,6 +119,25 @@ export function setupEffects(values,optimum,year){
     straightMultiplier:round(clamp(straight,0.95,1.02),5),
     cornerMultiplier:round(clamp(corner,0.95,1.02),5),
     accelerationMultiplier:round(clamp(acceleration,0.9,1.05),5),
+  };
+}
+
+/**
+ * Setup from a simulated practice (no sliders): the practice model's setup
+ * quality (0-100, centred near 92) becomes a quality factor around the
+ * average reference, setup knowledge sets how much of it holds in the race,
+ * and the programme bonuses are carried as small car performance offsets.
+ */
+export function setupFromPracticeResult(row){
+  if(!row||row.setup_quality==null)return null;
+  const quality=clamp(DEFAULT_SETUP_QUALITY+(finite(row.setup_quality,92)-92)*0.012,0.6,1);
+  return {
+    values:null,
+    quality_factor:round(quality,4),
+    race_weight:round(0.6+0.4*clamp(finite(row.setup_knowledge,50),0,100)/100,3),
+    qualifying_bonus:round(finite(row.qualifying_bonus,0),3),
+    race_bonus:round(finite(row.race_bonus,0),3),
+    source:"practice_sim",
   };
 }
 

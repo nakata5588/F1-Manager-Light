@@ -55,6 +55,30 @@ function rowForTeam(rows,teamId,year){
   return list.find((r)=>String(pick(r,["team_id","team","constructor_id","constructor"],""))===String(teamId))||null;
 }
 
+const WEIGHT_POINTS_PER_KG=Object.freeze({qualifying:0.10,race:0.12});
+const seasonWeightCache=new WeakMap();
+
+function seasonMedianWeight(gs,year){
+  const rows=gs?.carStats||gs?.dbCarStats||[];
+  if(!Array.isArray(rows)||!rows.length)return null;
+  let byYear=seasonWeightCache.get(rows);
+  if(!byYear){byYear=new Map();seasonWeightCache.set(rows,byYear);}
+  if(byYear.has(year))return byYear.get(year);
+  const weights=rows.filter((row)=>Number(row?.year)===Number(year))
+    .map((row)=>Number(row?.weight)).filter((value)=>Number.isFinite(value)&&value>0)
+    .sort((a,b)=>a-b);
+  const median=weights.length?weights[Math.floor(weights.length/2)]:null;
+  byYear.set(year,median);
+  return median;
+}
+
+function seasonWeightDeltaKg(gs,car,year){
+  const weight=Number(car?.weight);
+  const median=seasonMedianWeight(gs,year);
+  if(!Number.isFinite(weight)||weight<=0||median==null)return 0;
+  return Math.max(-40,Math.min(40,weight-median));
+}
+
 export function teamCarPerformance(gs,teamId,driverId=null){
   const year=Number(gs?.activeYear);
   const car=rowForTeam(gs?.carStats||gs?.dbCarStats||[],teamId,year)||{};
@@ -124,8 +148,26 @@ export function teamCarPerformance(gs,teamId,driverId=null){
     }
   }
 
-  const finalQualifying=clamp(qualifying+installed.qualifying+condition.qualifying);
-  const finalRace=clamp(race+installed.race+condition.race);
+  // Car weight against the season's typical car: same conservative rating
+  // conversion as a weight-saving part (kg -> points).
+  const weightDeltaKg=seasonWeightDeltaKg(gs,car,year);
+  const weightQualifying=-weightDeltaKg*WEIGHT_POINTS_PER_KG.qualifying;
+  const weightRace=-weightDeltaKg*WEIGHT_POINTS_PER_KG.race;
+
+  const finalQualifying=clamp(qualifying+installed.qualifying+condition.qualifying+weightQualifying);
+  const finalRace=clamp(race+installed.race+condition.race+weightRace);
+
+  // Upgrades, wear and weight also move the cornering (chassis) and
+  // straight-line (power) values the race simulation uses: downforce goes to
+  // the chassis, drag to straight-line speed, weight to both, and the rest of
+  // the upgrade and wear effect is shared 60/40.
+  const technical=installed?.technical||{};
+  const downforceGain=Math.max(0,Number(technical.downforce_delta)||0)*100*0.55;
+  const dragGain=Math.max(0,-(Number(technical.drag_delta)||0))*100*1.3;
+  const weightGain=Math.max(0,-(Number(technical.weight_delta_kg)||0))*0.12;
+  const remainder=(Number(installed.race)||0)-downforceGain-dragGain-weightGain+(Number(condition.race)||0)+weightRace;
+  const finalChassis=clamp((chassis??70)+downforceGain+weightGain*0.6+remainder*0.6);
+  const finalPower=clamp(power+dragGain+weightGain*0.4+remainder*0.4);
   const finalReliability=clamp(reliabilityProfile?.reliability_pct??reliability);
   const overall=clamp(finalQualifying*0.42+finalRace*0.48+finalReliability*0.10);
 
@@ -135,8 +177,11 @@ export function teamCarPerformance(gs,teamId,driverId=null){
     qualifying:round1(finalQualifying),
     race:round1(finalRace),
     reliability:round1(finalReliability),
-    chassis:round1(chassis??70),
-    power:round1(power),
+    chassis:round1(finalChassis),
+    power:round1(finalPower),
+    base_chassis:round1(chassis??70),
+    base_power:round1(power),
+    weight_delta_kg:round1(weightDeltaKg),
     development_bonus:{
       qualifying:round1(installed.qualifying),
       race:round1(installed.race),
@@ -210,4 +255,3 @@ export function refreshCarPerformanceSnapshot(gs,{reason="scheduled"}={}){
     },
   };
 }
-

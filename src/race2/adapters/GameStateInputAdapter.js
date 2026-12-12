@@ -16,6 +16,8 @@ import {
   raceControlRulesForYear,
 } from "../../engine/RaceControlEngine.js";
 import { buildTrackModel } from "../track/TrackModel.js";
+import { setupFromPracticeResult } from "../../domain/carSetup.js";
+import { trackSensitiveUpgradeModifier } from "../../domain/carCharacteristics.js";
 import {
   RACE_WEEKEND_CONTRACT_VERSION,
   RACE_WEEKEND_ENGINES,
@@ -99,6 +101,7 @@ function normalizedDrivers(gs,entries){
           raceIntelligence:finite(rating?.race_intelligence,60),
           aggression:finite(rating?.aggression??rating?.agression,null),
           tyreManagement:finite(rating?.tire_management,60),
+          fuelManagement:finite(rating?.ers_fuel_management??rating?.resource_management,null),
           consistency:consistency==null?null:Math.min(100,Math.max(0,consistency+confidenceShift*6)),
           wetSkill:finite(rating?.wet_skill,null),
           startLaunch:finite(rating?.start_launch,null),
@@ -130,6 +133,33 @@ export function managerAdjustedPitCrew(gs,teamId,pitCrew){
   return {...pitCrew,effective_error_chance:Number((baseError*effects.raceExecutionErrorMultiplier).toFixed(6)),manager_race_execution_multiplier:effects.raceExecutionErrorMultiplier};
 }
 
+// The weekend setup for a car: the live-practice setup when the player ran
+// practice live, otherwise the simulated practice result (every team).
+function carWeekendSetup(gs,driverId){
+  if(!driverId)return null;
+  const weekend=gs?.raceWeekendState;
+  const live=weekend?.car_setups?.[driverId];
+  if(live)return live;
+  const row=(weekend?.practice?.results||[]).find((result)=>text(result?.driver_id)===text(driverId));
+  return setupFromPracticeResult(row);
+}
+
+// Weekend performance offsets in car rating points: how well this team's
+// upgrades suit the circuit, and the player's team synergy.
+function carWeekendOffset(gs,entry,playerTeamId){
+  const weekend=gs?.raceWeekendState;
+  const gp=(gs?.calendar||[])[Number(weekend?.roundIndex)||0]||null;
+  let fit=0;
+  try{
+    fit=finite(trackSensitiveUpgradeModifier(gs,{teamId:entry.teamId,driverId:entry.driverId,gp}).modifier,0);
+  }catch{
+    fit=0;
+  }
+  const synergyRaw=entry.teamId&&entry.teamId===playerTeamId?finite(gs?.meta?.team?.synergy,0):0;
+  const synergy=Math.max(-1.5,Math.min(1.5,synergyRaw*0.03));
+  return Math.round((fit+synergy)*1000)/1000;
+}
+
 function normalizedCars(gs,entries){
   const seen=new Set();
   const cars=[];
@@ -139,13 +169,15 @@ function normalizedCars(gs,entries){
     const car=(garageCarsForTeam(gs,entry.teamId)||[]).find((row)=>text(row?.id)===entry.carId);
     if(!car)continue;
     const performance=teamCarPerformance(gs,entry.teamId,entry.driverId||null);
+    const setup=carWeekendSetup(gs,entry.driverId);
+    const offset=carWeekendOffset(gs,entry,playerTeamId);
     const selection=gs?.raceWeekendState?.race_strategy?.selections?.[entry.driverId]||null;
     const tyreOptions=tyresForTeam(gs,entry.teamId,{year:gs?.raceWeekendState?.year??gs?.activeYear,trackId:gs?.raceWeekendState?.track_id}).map((row)=>({tyre_id:text(row?.tyre_id??row?.id)||null,supplier:row?.supplier??null,compound_name:row?.compound_name??row?.compound??row?.name??null,category:row?.category??"dry",grip_index:finite(row?.grip_index,75),wear_rate:finite(row?.wear_rate,0.018),warmup_time_s:finite(row?.warmup_time_s,2.5),wet_efficiency:finite(row?.wet_efficiency,null)})).filter((row)=>row.tyre_id);
     const incidentRow=entry.driverId?{driver:{driver_id:entry.driverId}}:null;
     const reliabilityProfile=entry.driverId?carReliabilityProfile(gs,entry.teamId,entry.driverId,{carOverride:car}):null;
     const reliability=entry.driverId?{profile:cloneRaceContractValue(reliabilityProfile),mechanicalFailureChance:finite(mechanicalRetirementChance(gs,incidentRow,{teamIdOverride:entry.teamId,reliabilityProfileOverride:reliabilityProfile}),0),accidentIncidentChance:finite(accidentIncidentChance(gs,incidentRow),0),accidentConditionalRetirementChance:finite(accidentConditionalRetirementChance(gs,incidentRow),0)}:null;
     seen.add(entry.carId);
-    cars.push({carId:entry.carId,driverId:entry.driverId||null,teamId:entry.teamId,kind:car?.kind??null,state:cloneRaceContractValue(car),reliability:cloneRaceContractValue(reliability),resourceSetup:{strategy:cloneRaceContractValue({startTyreId:selection?.start_tyre_id??null,nextTyreId:selection?.next_tyre_id??null,drySpecificationLocked:Boolean(gs?.raceWeekendState?.race_strategy?.rules_snapshot?.dry_specification_locked),paceMode:selection?.pace_mode??"balanced",fuelPlan:selection?.fuel_plan??null,pitPlan:selection?.pit_plan??null,plannedStopLap:finite(selection?.planned_stop_lap,null),aiControlled:Boolean(entry.teamId&&entry.teamId!==playerTeamId)}),pitCrew:cloneRaceContractValue(managerAdjustedPitCrew(gs,entry.teamId,gs?.raceStrategyWorld?.pitCrews?.[entry.teamId]??null)),tyres:cloneRaceContractValue(tyreOptions)},performance:{overall:finite(performance?.overall,70),qualifying:finite(performance?.qualifying,70),race:finite(performance?.race,70),reliability:finite(performance?.reliability,75),chassis:finite(performance?.chassis,70),power:finite(performance?.power,70),technicalDelta:cloneRaceContractValue(performance?.technical_delta||{}),wearPenalty:cloneRaceContractValue(performance?.wear_penalty||{}),setup:cloneRaceContractValue(gs?.raceWeekendState?.car_setups?.[entry.driverId]??null)}});
+    cars.push({carId:entry.carId,driverId:entry.driverId||null,teamId:entry.teamId,kind:car?.kind??null,state:cloneRaceContractValue(car),reliability:cloneRaceContractValue(reliability),resourceSetup:{strategy:cloneRaceContractValue({startTyreId:selection?.start_tyre_id??null,nextTyreId:selection?.next_tyre_id??null,drySpecificationLocked:Boolean(gs?.raceWeekendState?.race_strategy?.rules_snapshot?.dry_specification_locked),paceMode:selection?.pace_mode??"balanced",fuelPlan:selection?.fuel_plan??null,pitPlan:selection?.pit_plan??null,plannedStopLap:finite(selection?.planned_stop_lap,null),aiControlled:Boolean(entry.teamId&&entry.teamId!==playerTeamId)}),pitCrew:cloneRaceContractValue(managerAdjustedPitCrew(gs,entry.teamId,gs?.raceStrategyWorld?.pitCrews?.[entry.teamId]??null)),tyres:cloneRaceContractValue(tyreOptions)},performance:{overall:finite(performance?.overall,70),qualifying:finite(performance?.qualifying,70)+finite(setup?.qualifying_bonus,0)+offset,race:finite(performance?.race,70)+finite(setup?.race_bonus,0)+offset,reliability:finite(performance?.reliability,75),chassis:finite(performance?.chassis,70),power:finite(performance?.power,70),fuelEfficiency:finite(performance?.source?.engine?.fuel_efficiency,null),technicalDelta:cloneRaceContractValue(performance?.technical_delta||{}),wearPenalty:cloneRaceContractValue(performance?.wear_penalty||{}),setup:cloneRaceContractValue(setup)}});
   }
   return cars.sort((a,b)=>a.carId.localeCompare(b.carId));
 }
