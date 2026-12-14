@@ -242,12 +242,20 @@ function pitWindowFor(state,car){
   const earlyBias=thermalStress>=1.10?1:0;
   const recommended=clamp(center-earlyBias,reachable,Math.max(reachable,limit-2));
 
+  // Worn tyres are replaced by the category that suits the track now (worn
+  // intermediates on a dried track come off for slicks, not new intermediates).
+  const suited=wetness==null
+    ?currentCategory
+    :(["dry","intermediate","wet"]
+      .filter((category)=>category===currentCategory||bestAvailableTyre(car,category))
+      .sort((a,b)=>tyreWeatherPenaltyForWetness(a,wetness)-tyreWeatherPenaltyForWetness(b,wetness))[0]
+      ??currentCategory);
   return {
     from_lap:Math.max(reachable,recommended-1),
     to_lap:Math.min(Math.max(reachable,limit-2),recommended+1),
     recommended_lap:recommended,
     reason:"degradation",
-    target_category:currentCategory,
+    target_category:suited,
   };
 }
 

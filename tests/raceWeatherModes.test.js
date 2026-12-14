@@ -5,6 +5,9 @@ import { teamRaceForecast } from "../src/engine/WeekendWeatherEngine.js";
 import { raceWetAccidentMultiplier } from "../src/race2/core/RaceIncidents.js";
 import { raceResourcePerformance, raceTyreBaseGripIndex } from "../src/race2/core/RaceResources.js";
 import { RACE_ENGINE_MODES } from "../src/race2/core/RaceDriverModes.js";
+import { tyreWeatherWearMultiplier } from "../src/race2/core/RaceResources.js";
+import { raceDrivingRiskMultiplier } from "../src/race2/core/RaceDriverForm.js";
+import { resolveRaceRadio } from "../src/race2/core/RaceRadio.js";
 
 const tyres=[
   {tyre_id:"hard",category:"dry",grip_index:76},
@@ -109,4 +112,45 @@ test("approaching rain is announced from the real weather once the pre-race wind
   ]);
   assert.match(teamRaceForecast(gs,{currentLap:5,currentWeather:"CLOUDY",totalLaps:40}).message,/No significant rain expected/);
   assert.match(teamRaceForecast(gs,{currentLap:20,currentWeather:"CLOUDY",totalLaps:40}).message,/Rain possible in/);
+});
+
+test("rain tyres wear fast on a dry or drying track; slicks never",()=>{
+  assert.equal(tyreWeatherWearMultiplier("dry",0),1);
+  assert.equal(tyreWeatherWearMultiplier("dry",0.8),1);
+  assert.equal(tyreWeatherWearMultiplier("intermediate",0.4),1);
+  assert.equal(tyreWeatherWearMultiplier("intermediate",0),2.5);
+  assert.equal(tyreWeatherWearMultiplier("wet",0),4);
+  assert.ok(tyreWeatherWearMultiplier("wet",0.2)>1&&tyreWeatherWearMultiplier("wet",0.2)<4);
+});
+
+test("pushing and worn tyres raise the risk of mistakes and accidents",()=>{
+  const risk=(paceMode,risk_multiplier=1)=>raceDrivingRiskMultiplier({resources:{paceMode},tyre:{risk_multiplier}});
+  assert.equal(risk("balanced"),1);
+  assert.ok(risk("attack")>1&&risk("conserve")<1);
+  assert.ok(risk("attack",1.8)>risk("attack"));
+});
+
+function radioCar(extra={}){
+  return {
+    carId:"C1",driverId:"D1",status:"running",lap:20,absoluteDistanceM:20000,
+    tyre:{tyre_id:"soft",stint_number:1,condition:40},
+    fuelKg:30,engineTemperature:95,
+    performance:{car:{power:70}},
+    resources:{strategy:{aiControlled:false},paceMode:"balanced",fuelBurnKgPerKm:0.5},
+    ...extra,
+  };
+}
+const radioState=(car)=>({tick:5,simulationTimeMs:1000,track:{lengthM:1000,laps:50},session:{lapLimit:50},cars:[car]});
+
+test("the player's drivers radio in once when tyres, fuel or engine cross a limit",()=>{
+  const before=radioCar();
+  const kinds=(next,prev=before)=>resolveRaceRadio(radioState(prev),[next]).map((row)=>row.payload.kind);
+  assert.deepEqual(kinds(radioCar({tyre:{...before.tyre,condition:29}})),["tyres_worn"]);
+  assert.deepEqual(kinds(radioCar({tyre:{...before.tyre,condition:14}}),radioCar({tyre:{...before.tyre,condition:16}})),["tyres_finished"]);
+  assert.deepEqual(kinds(radioCar({tyre:{...before.tyre,condition:25}}),radioCar({tyre:{...before.tyre,condition:26}})),[],"only once");
+  assert.deepEqual(kinds(radioCar({engineTemperature:109})),["engine_hot"]);
+  // 30 km left at 0.5 kg/km needs ~15 kg: 14 kg is short, 16 kg is enough.
+  assert.deepEqual(kinds(radioCar({fuelKg:14}),radioCar({fuelKg:16})),["fuel_short"]);
+  const ai=radioCar({resources:{strategy:{aiControlled:true}},tyre:{...before.tyre,condition:29}});
+  assert.deepEqual(resolveRaceRadio(radioState({...before,resources:{strategy:{aiControlled:true}}}),[ai]),[],"AI cars stay quiet");
 });
