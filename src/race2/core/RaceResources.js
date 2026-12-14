@@ -440,18 +440,34 @@ export function canonicalTyreWeatherPaceFactor(state,car){
   return clamp(referenceLapS/(referenceLapS+penalty),0.75,1);
 }
 
+export function raceTyreBaseGripIndex(car){
+  const tyre=car?.tyre||{};
+  if(String(tyre?.category||"dry").toLowerCase()==="dry")return finite(tyre?.grip_index,75);
+  const dry=(Array.isArray(car?.resources?.availableTyres)?car.resources.availableTyres:[])
+    .filter((row)=>String(row?.category||"dry").toLowerCase()==="dry")
+    .map((row)=>finite(row?.grip_index,null))
+    .filter((value)=>value!=null);
+  return dry.length?dry.reduce((sum,value)=>sum+value,0)/dry.length:76;
+}
+
 export function raceResourcePerformance(car,state=null){
   const tyre=car?.tyre||{};
   const resources=car?.resources||{};
   const conditionGrip=clamp(finite(tyre?.grip_multiplier,1),0.65,1.05);
-  const baseGrip=clamp(0.92+(finite(tyre?.grip_index,75)-70)*0.006,0.90,1.05);
+  // Dry grip index ranks the dry compounds. Intermediates and wets are
+  // rated against the average dry compound of the set: the weather crossover
+  // below already says how much they lose or gain in the conditions.
+  const baseGrip=clamp(0.92+(raceTyreBaseGripIndex(car)-70)*0.006,0.90,1.05);
   const tempDelta=Math.abs(
     finite(tyre?.temperature_c,90)-finite(tyre?.optimal_temperature_c,90)
   );
   const tempPenalty=clamp(Math.max(0,tempDelta-6)*0.0035,0,0.12);
   const dryTyreFactor=clamp(baseGrip*conditionGrip*(1-tempPenalty),0.72,1.05);
   const weatherPaceFactor=canonicalTyreWeatherPaceFactor(state,car);
-  const tyreFactor=clamp(dryTyreFactor*weatherPaceFactor,0.55,1.05);
+  // Water costs everyone grip, even on the right tyres: about 10% of pace on
+  // a fully wet track. The crossover above only ranks the tyres against it.
+  const wetTrackFactor=state?1-raceTrackWetness(state)*0.10:1;
+  const tyreFactor=clamp(dryTyreFactor*weatherPaceFactor*wetTrackFactor,0.55,1.05);
 
   const initialFuel=Math.max(1,finite(resources?.initialFuelKg,finite(car?.fuelKg,1)));
   const fuelFraction=clamp(finite(car?.fuelKg,0)/initialFuel,0,1);

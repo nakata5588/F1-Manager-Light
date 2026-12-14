@@ -1,6 +1,6 @@
 // Canonical simple passing: one physical core for live and fast simulation.
 // No battle-only speed multipliers or duplicate classification.
-import { raceBattleDriver, raceTeamHoldActive } from "./RaceDriverModes.js";
+import { raceBattleDriver, raceBattleModeOf, raceTeamHoldActive } from "./RaceDriverModes.js";
 import {hashSeed} from "../../core/random.js";
 import {
   nearestTrafficAhead,raceSlipstreamContext,raceTrafficPairKey,
@@ -184,8 +184,12 @@ function opportunity(state,a,occupied,sectors){
   const currentDiff=n(a?.speedMs)-n(b?.speedMs);
   const closing=Math.max(currentDiff,freeDiff);
   probe.closingPotentialMs=round(closing);
-  if(closing<0.7)return no("closing_below_gate");
-  if(nearest.gapM>Math.min(20,Math.max(12,closing*10+5)))return no("distance_beyond_reachable");
+  // Attack mode: the driver goes for gaps with less of a speed advantage and
+  // from further back. The move itself is still won or lost physically.
+  const attacking=raceBattleModeOf(a).id==="attack";
+  if(closing<(attacking?0.45:0.7))return no("closing_below_gate");
+  const reach=Math.min(20,Math.max(12,closing*10+5))+(attacking?5:0);
+  if(nearest.gapM>reach)return no("distance_beyond_reachable");
   const diff=matchup(a,b);
   const factors=raceOvertakeOpportunityFactors(state,a,b,{
     gapM:nearest.gapM,closingSpeedMs:closing,towStrength:n(tow?.strength),
