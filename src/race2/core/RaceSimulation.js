@@ -30,6 +30,7 @@ import { applyRaceAIManagement } from "./RaceAIManager.js";
 import { applyDueRaceCommands } from "./RaceCommands.js";
 import { advanceRetirementTrackside, resolveRaceIncidents } from "./RaceIncidents.js";
 import { resolveRacePenalties } from "./RacePenalties.js";
+import { resolveRaceRadio } from "./RaceRadio.js";
 import { advanceRaceConditions, trackStateFromWeatherRow } from "./RaceConditions.js";
 import {
   advanceRedFlagSuspension,
@@ -457,7 +458,9 @@ export function stepRaceState(state,{onStepDiagnostic=null,diagnosticSampleEvery
   // Race stewards: investigations, time penalties and drive-throughs.
   const penalties=resolveRacePenalties(workingState,timedCars,stepEvents);
   const cars=penalties.cars;
-  const rawEvents=[...stepEvents,...(penalties.events||[])];
+  // Team radio for the player's cars (tyres, fuel, engine temperature).
+  const radioEvents=resolveRaceRadio(state,cars);
+  const rawEvents=[...stepEvents,...(penalties.events||[]),...radioEvents];
   const generatedEvents=sequencedEvents(state,rawEvents);
   const allResolved=cars.length>0&&cars.every((car)=>car?.dnf||car?.status==="dnf"||car?.status==="finished");
   const status=allResolved?"finished":"running";

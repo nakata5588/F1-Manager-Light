@@ -9,6 +9,7 @@
 import { raceEngineModeOf } from "./RaceDriverModes.js";
 import { raceTrackWetness } from "./RaceResources.js";
 import { tyreWeatherPenaltyForWetness } from "../../engine/TyreCrossoverEngine.js";
+import { raceDrivingRiskMultiplier } from "./RaceDriverForm.js";
 import { hashSeed } from "../../core/random.js";
 import { selectMechanicalFailureReason } from "../../domain/carReliability.js";
 import { damageFromIncident, mergeDamageStates } from "../../engine/CarDamageEngine.js";
@@ -457,7 +458,8 @@ function applySoloAccidents(state,cars){
     if(fraction<=0)continue;
 
     const totalChance=clamp(
-      finite(car?.reliability?.accidentIncidentChance,0)*raceWetAccidentMultiplier(state,car),0,1
+      finite(car?.reliability?.accidentIncidentChance,0)*
+        raceWetAccidentMultiplier(state,car)*raceDrivingRiskMultiplier(car),0,1
     );
     const probability=raceIncidentHazardProbability(totalChance,fraction);
     const roll=deterministicUnit(state,`accident:${car?.carId}:${state?.tick}`);
