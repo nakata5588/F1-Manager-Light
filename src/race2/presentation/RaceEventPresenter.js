@@ -232,7 +232,20 @@ export function canonicalRaceEventRequiresPause(event,{playerDriverIds=[]}={}){
   if(type==="pit_service_completed")return involvesPlayer||Boolean(payload?.crewError);
   if(type==="command_ignored")return involvesPlayer;
   if(type==="team_order_refused")return involvesPlayer;
+  if(type==="penalty_issued")return involvesPlayer;
   return false;
+}
+
+const PENALTY_OFFENCE_LABELS={
+  jump_start:"false start",
+  pit_speeding:"speeding in the pit lane",
+  unsafe_release:"unsafe release",
+  causing_collision:"causing a collision",
+};
+
+function offenceText(payload){
+  const id=text(payload?.offence);
+  return PENALTY_OFFENCE_LABELS[id]||humanize(id||"incident").toLowerCase();
 }
 
 export function batchCanonicalRaceAttentionEvents(events,context={}){
@@ -331,7 +344,63 @@ export function presentCanonicalRaceEvent(event,context={}){
     );
   }
 
+  if(type==="penalty_investigation"){
+    return presentation(
+      "Stewards",
+      second&&text(payload?.offence)==="causing_collision"
+        ?`Incident between ${first} and ${second} under investigation`
+        :`${driver} under investigation — ${offenceText(payload)}`,
+      "race_control",
+      "normal"
+    );
+  }
+
+  if(type==="penalty_no_action"){
+    return presentation(
+      "Stewards",
+      `No further action for ${driver} — ${offenceText(payload)}`,
+      "race_control",
+      "info"
+    );
+  }
+
+  if(type==="penalty_issued"){
+    const valueS=finite(payload?.valueS,null);
+    const sanction=text(payload?.penaltyType)==="drive_through"
+      ?payload?.converted
+        ?`drive-through converted to ${valueS==null?"a time penalty":`+${valueS}s`}`
+        :"drive-through penalty"
+      :valueS===60
+        ?"one-minute penalty"
+        :`${valueS==null?"":valueS+"-second "}time penalty`;
+    return presentation(
+      "Penalty",
+      payload?.offence
+        ?`${driver}: ${sanction} for ${offenceText(payload)}`
+        :`${driver}: ${sanction}`,
+      "race_control",
+      "important"
+    );
+  }
+
+  if(type==="penalty_served"){
+    return presentation(
+      "Penalty served",
+      `${driver} serves the drive-through${lossText(payload?.lossMs)}`,
+      "pit",
+      "normal"
+    );
+  }
+
   if(type==="pit_entry"){
+    if(payload?.driveThrough){
+      return presentation(
+        "Drive-through",
+        `${driver} comes in for the drive-through`,
+        "pit",
+        "normal"
+      );
+    }
     const reason=text(payload?.reason);
     return presentation(
       "Pit entry",
