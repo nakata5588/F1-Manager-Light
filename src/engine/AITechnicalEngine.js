@@ -6,6 +6,8 @@
 
 import { availableCarComponentSlots, componentLabel, COMPONENT_STAT_KEY } from "../domain/carComponents.js";
 import { derivePartTechnicalProfile } from "../domain/carPartPerformance.js";
+import { projectedOperatingShortfall, teamStartingBudget } from "../domain/teamEconomy.js";
+import { aiDevelopmentAllowance } from "./AIEconomyEngine.js";
 import {
   bestDevelopedPartForSlot,
   buildDevelopmentProjection,
@@ -204,6 +206,10 @@ function historicalBudgetSeed(gs,teamId){
     const value=Number(row?.[key]);
     if(Number.isFinite(value)&&value>0)return value;
   }
+  // The season budget in team_brands is the same opening budget the player
+  // gets, so AI teams start the career under the player's rules.
+  const brandBudget=teamStartingBudget(gs,teamId,year);
+  if(brandBudget>0)return brandBudget;
   // Fallback is a deterministic gameplay reserve derived from existing facilities,
   // not a recurring AI cash injection.
   return Math.round((1_250_000+engineeringStrength(gs,teamId)*350_000)/10_000)*10_000;
@@ -419,7 +425,15 @@ function planningReserveFloor(gs,teamId,state){
   const initial=Math.max(1,num(state?.initial_budget,inferredInitialBudget(gs,state)));
   const strength=engineeringStrength(gs,teamId);
   const ratio=0.22+Math.max(0,6-strength)*0.015;
-  return Math.round(Math.max(200_000,initial*ratio)/10_000)*10_000;
+  // With a real operating economy the reserve also keeps the money for the
+  // running costs that sponsors will not cover before the season ends.
+  const shortfall=state?.economy?.operating?projectedOperatingShortfall(gs,teamId):0;
+  const floor=Math.round((Math.max(200_000,initial*ratio)+shortfall)/10_000)*10_000;
+  // The season's development allowance caps the spending: everything above
+  // what is left of it stays in reserve.
+  const allowance=aiDevelopmentAllowance(gs,teamId,state);
+  if(!allowance)return floor;
+  return Math.max(floor,Math.round(num(state?.budget,0)-allowance.remaining));
 }
 
 function archivedStandingContext(gs,teamId,seasonYear){
@@ -505,6 +519,27 @@ function rollAITechnicalSeasonEconomy(gs,teamId,state){
 
   const initial=Math.max(1,num(state?.initial_budget,inferredInitialBudget(gs,state)));
   const snapshot=seasonTechnicalSnapshot(state,knownYear);
+  if(economy?.operating){
+    // Operating economy (AIEconomyEngine): the cash carries over and next
+    // season's money comes from sponsors and prize money, not an allocation.
+    const openingBudget=Math.round(num(state?.budget,0));
+    return {
+      ...state,
+      initial_budget:Math.max(1,openingBudget),
+      economy:{
+        ...economy,
+        season_year:currentYear,
+        previous_season:knownYear,
+        carryover:openingBudget,
+        last_allocation:0,
+        opening_budget:openingBudget,
+      },
+      season_history:[
+        ...(Array.isArray(state?.season_history)?state.season_history:[]).filter((row)=>Number(row?.year)!==knownYear),
+        {...snapshot,carryover_to_next:openingBudget,next_allocation:0,next_opening_budget:openingBudget},
+      ].sort((a,b)=>Number(a.year)-Number(b.year)).slice(-20),
+    };
+  }
   const allocation=seasonTechnicalAllocation(gs,teamId,state,knownYear);
   const carryoverCap=Math.round(initial*0.30/10_000)*10_000;
   const carryover=Math.min(Math.max(0,num(state?.budget,0)),carryoverCap);
