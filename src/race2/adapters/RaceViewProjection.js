@@ -5,6 +5,8 @@
 // incident logic. It only renames / reshapes fields already owned by RaceState so
 // the existing UI can be migrated without creating a second simulation model.
 
+import { racePenaltySummary } from "../core/RacePenalties.js";
+
 export const RACE_VIEW_PROJECTION_VERSION=1;
 export const RACE_VIEW_PROJECTION_SOURCE="rw8.14_race_view_projection";
 
@@ -407,7 +409,17 @@ export function projectRaceStateToRaceView(state){
       damage_pace_loss_s_per_lap:finite(car?.damage?.pace_loss_s_per_lap,0),
       pit_state:raceViewPitState(car),
       pit_count:(Array.isArray(car?.pitState?.history)?car.pitState.history.length:0)+
-        (car?.pitState?.active&&!car?.pitState?.completed?1:0),
+        (car?.pitState?.active&&!car?.pitState?.completed&&!car?.pitState?.service?.drive_through?1:0),
+      drive_through_active:Boolean(car?.pitState?.active&&car?.pitState?.service?.drive_through),
+      ...(()=>{
+        const summary=racePenaltySummary(car);
+        return {
+          penalty_time_s:summary.time_s,
+          drive_through_pending:summary.drive_through_pending,
+          under_investigation:summary.under_investigation,
+          penalties:summary.penalties,
+        };
+      })(),
       traffic:raceViewTraffic(car),
       battle:car?.battle??null,
       battle_context:raceViewBattleContext(state,car,battleStarts),
