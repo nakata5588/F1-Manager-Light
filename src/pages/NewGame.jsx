@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useGame } from "../state/GameStore";
 import { DriverPortrait } from "../components/entity/EntityVisuals.jsx";
 import { newGameTeamPreviews } from "../domain/newGameTeamPreview.js";
+import { DIFFICULTY_LEVELS, applyCareerDifficulty } from "../domain/difficultyProfile.js";
 import { teamHistoricalStrengthLabel } from "../domain/teamHistoricalStrength.js";
 import {
   deleteManagerProfile,
@@ -166,7 +167,8 @@ export default function NewGame() {
   const [era, setEra] = useState("1980s");
   const [year, setYear] = useState(initialYear);
   const [teamId, setTeamId] = useState("");
-  const [difficulty, setDifficulty] = useState("Normal");
+  const [difficulty, setDifficulty] = useState("normal");
+  const difficultyLabel = DIFFICULTY_LEVELS.find((level) => level.id === difficulty)?.label || difficulty;
   const [manager, setManager] = useState({
     first_name:"",
     last_name:"",
@@ -349,7 +351,9 @@ export default function NewGame() {
     }
     const freshTeams=useGame.getState().gameState?.teams||teamsForYear;
     const team = freshTeams.find((t) => getTeamId(t) === teamId) ?? null;
-    startNewGame({ era, year: +year, team, difficulty, manager });
+    startNewGame({ era, year: +year, team, difficulty: difficultyLabel, manager });
+    // Store the career difficulty and apply its starting budget.
+    useGame.setState((state) => ({ gameState: applyCareerDifficulty(state.gameState, difficulty) }));
     saveLocal();
     navigate("/Home");
   };
@@ -690,9 +694,10 @@ export default function NewGame() {
                     <h2 className="text-xl font-semibold">Choose Difficulty</h2>
                     <p className="mt-1 text-sm text-slate-400">Difficulty remains separate from your manager background. Manager attributes are career identity, not a difficulty selector.</p>
                   </div>
-                  <div className="grid max-w-2xl grid-cols-1 gap-3 sm:grid-cols-3">
-                    {["Easy", "Normal", "Hard"].map((d) => <button key={d} onClick={() => setDifficulty(d)} className={"px-4 py-4 rounded-xl border text-left "+(difficulty === d ? "border-emerald-400 bg-emerald-400/10" : "border-white/10 hover:border-white/30")}>
-                      <div className="font-semibold">{d}</div>
+                  <div className="grid max-w-3xl grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    {DIFFICULTY_LEVELS.map((level) => <button key={level.id} onClick={() => setDifficulty(level.id)} className={"px-4 py-4 rounded-xl border text-left "+(difficulty === level.id ? "border-emerald-400 bg-emerald-400/10" : "border-white/10 hover:border-white/30")}>
+                      <div className="font-semibold">{level.label}</div>
+                      <div className="mt-1 text-xs text-slate-400">{level.description}</div>
                     </button>)}
                   </div>
                 </div>
@@ -723,7 +728,7 @@ export default function NewGame() {
                       <div className="text-xs uppercase tracking-[0.15em] text-slate-500">Team</div>
                       <div className="mt-3 flex items-center gap-3">
                         {selectedTeam?<TeamLogo candidates={getTeamLogoCandidates?.(selectedTeam)||[]} title={selectedTeamTitle} large/>:<FallbackAvatar title={selectedTeamTitle} large/>}
-                        <div><div className="font-semibold">{selectedTeamTitle}</div><div className="text-xs text-slate-400">Difficulty: {difficulty}</div></div>
+                        <div><div className="font-semibold">{selectedTeamTitle}</div><div className="text-xs text-slate-400">Difficulty: {difficultyLabel}</div></div>
                       </div>
                     </div>
                   </div>
