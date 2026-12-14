@@ -10,6 +10,7 @@ import { tyresForTeam } from "../../domain/raceTyreModel.js";
 import { carReliabilityProfile, mechanicalFailureChance } from "../../domain/carReliability.js";
 import { eraRaceAttrition, seasonAverageReliability } from "../../domain/raceAttrition.js";
 import { driverCondition } from "../../domain/driverRating.js";
+import { difficultyProfile } from "../../domain/difficultyProfile.js";
 import {
   accidentConditionalRetirementChance,
   accidentIncidentChance,
@@ -59,7 +60,15 @@ function normalizedEntries(gs,weekend){
   }));
 }
 
+// Career difficulty acts on the AI only: driver pace, overtaking and defending.
+function aiDriverAdjust(value,factor,isAi){
+  if(value==null||!isAi||factor===1)return value;
+  return Math.min(100,Math.max(0,value*factor));
+}
+
 function normalizedDrivers(gs,entries){
+  const difficulty=difficultyProfile(gs);
+  const playerTeamId=text(gs?.team?.team_id??gs?.team?.id);
   const driversById=new Map((gs?.drivers||[]).map((row)=>[idOf(row),row]));
   const ratingsById=new Map((gs?.driverRatings||[]).map((row)=>[idOf(row),row]));
   const teamByDriver=new Map(entries.filter((entry)=>entry.driverId).map((entry)=>[entry.driverId,entry.teamId]));
@@ -85,6 +94,7 @@ function normalizedDrivers(gs,entries){
       const confidenceShift=confidence==null?0:(confidence-50)/50;
       const consistency=finite(rating?.consistency,null);
       const mistakes=finite(driverMistakePropensity(rating,{performanceEntries:driverPerformanceEntries(gs,driverId)})?.value,null);
+      const isAi=Boolean(teamId&&teamId!==playerTeamId);
       return {
         driverId,
         teamId,
@@ -93,11 +103,11 @@ function normalizedDrivers(gs,entries){
         condition:cloneRaceContractValue(gs?.driverAttributes?.[driverId]||{}),
         availability:cloneRaceContractValue(gs?.driverAvailability?.[driverId]||null),
         performance:{
-          raceScore:Number(raceDriverScore(rating,gs,driverId).toFixed(3)),
-          qualifyingScore:Number(qualifyingDriverScore(rating,gs,driverId).toFixed(3)),
+          raceScore:Number(aiDriverAdjust(raceDriverScore(rating,gs,driverId),difficulty.aiDriverMultiplier,isAi).toFixed(3)),
+          qualifyingScore:Number(aiDriverAdjust(qualifyingDriverScore(rating,gs,driverId),difficulty.aiDriverMultiplier,isAi).toFixed(3)),
           conditionModifier:Number(Number(condition?.total||0).toFixed(3)),
-          overtaking:finite(driverDerivedRating(rating,"overtaking"),null),
-          defending:finite(driverDerivedRating(rating,"defending"),null),
+          overtaking:aiDriverAdjust(finite(driverDerivedRating(rating,"overtaking"),null),difficulty.aiOvertakeBias,isAi),
+          defending:aiDriverAdjust(finite(driverDerivedRating(rating,"defending"),null),difficulty.aiDefenceBias,isAi),
           mistakePropensity:mistakes==null?null:Math.max(0,mistakes-confidenceShift*4),
           raceIntelligence:finite(rating?.race_intelligence,60),
           aggression:finite(rating?.aggression??rating?.agression,null),
@@ -107,6 +117,8 @@ function normalizedDrivers(gs,entries){
           wetSkill:finite(rating?.wet_skill,null),
           startLaunch:finite(rating?.start_launch,null),
           pressureHandling:finite(rating?.pressure_handling??rating?.mentality,null),
+          // Chance per lap that an AI pit wall keeps its previous orders.
+          strategyErrorProb:isAi?difficulty.aiStrategyErrorProb:0,
           teamOrderCompliance:teamOrderCompliance?cloneRaceContractValue({
             teammateId,
             probability:finite(teamOrderCompliance?.probability,1),
@@ -132,6 +144,13 @@ export function managerAdjustedPitCrew(gs,teamId,pitCrew){
   if(!effects.active)return {...pitCrew};
   const baseError=Math.max(0,finite(pitCrew?.effective_error_chance,pitCrew?.error_rate??0.05));
   return {...pitCrew,effective_error_chance:Number((baseError*effects.raceExecutionErrorMultiplier).toFixed(6)),manager_race_execution_multiplier:effects.raceExecutionErrorMultiplier};
+}
+
+// Career difficulty scales the AI pit crews' error chance.
+function difficultyAdjustedPitCrew(pitCrew,multiplier){
+  if(!pitCrew||typeof pitCrew!=="object"||multiplier===1)return pitCrew;
+  const base=Math.max(0,finite(pitCrew?.effective_error_chance,pitCrew?.error_rate??0.05));
+  return {...pitCrew,effective_error_chance:Number(Math.min(0.35,base*multiplier).toFixed(6)),difficulty_pit_error_multiplier:multiplier};
 }
 
 // The weekend setup for a car: the live-practice setup when the player ran
@@ -174,6 +193,7 @@ function raceMechanicalFailureChance(gs,driverId,profile){
 }
 
 function normalizedCars(gs,entries){
+  const difficulty=difficultyProfile(gs);
   const seen=new Set();
   const cars=[];
   const playerTeamId=text(gs?.team?.team_id??gs?.team?.id);
@@ -190,7 +210,7 @@ function normalizedCars(gs,entries){
     const reliabilityProfile=entry.driverId?carReliabilityProfile(gs,entry.teamId,entry.driverId,{carOverride:car}):null;
     const reliability=entry.driverId?{profile:cloneRaceContractValue(reliabilityProfile),mechanicalFailureChance:finite(raceMechanicalFailureChance(gs,entry.driverId,reliabilityProfile),0),accidentIncidentChance:finite(accidentIncidentChance(gs,incidentRow),0),accidentConditionalRetirementChance:finite(accidentConditionalRetirementChance(gs,incidentRow),0)}:null;
     seen.add(entry.carId);
-    cars.push({carId:entry.carId,driverId:entry.driverId||null,teamId:entry.teamId,kind:car?.kind??null,state:cloneRaceContractValue(car),reliability:cloneRaceContractValue(reliability),resourceSetup:{strategy:cloneRaceContractValue({startTyreId:selection?.start_tyre_id??null,nextTyreId:selection?.next_tyre_id??null,drySpecificationLocked:Boolean(gs?.raceWeekendState?.race_strategy?.rules_snapshot?.dry_specification_locked),paceMode:selection?.pace_mode??"balanced",fuelPlan:selection?.fuel_plan??null,pitPlan:selection?.pit_plan??null,plannedStopLap:finite(selection?.planned_stop_lap,null),aiControlled:Boolean(entry.teamId&&entry.teamId!==playerTeamId)}),pitCrew:cloneRaceContractValue(managerAdjustedPitCrew(gs,entry.teamId,gs?.raceStrategyWorld?.pitCrews?.[entry.teamId]??null)),tyres:cloneRaceContractValue(tyreOptions)},performance:{overall:finite(performance?.overall,70),qualifying:finite(performance?.qualifying,70)+finite(setup?.qualifying_bonus,0)+offset,race:finite(performance?.race,70)+finite(setup?.race_bonus,0)+offset,reliability:finite(performance?.reliability,75),chassis:finite(performance?.chassis,70),power:finite(performance?.power,70),fuelEfficiency:finite(performance?.source?.engine?.fuel_efficiency,null),technicalDelta:cloneRaceContractValue(performance?.technical_delta||{}),wearPenalty:cloneRaceContractValue(performance?.wear_penalty||{}),setup:cloneRaceContractValue(setup)}});
+    cars.push({carId:entry.carId,driverId:entry.driverId||null,teamId:entry.teamId,kind:car?.kind??null,state:cloneRaceContractValue(car),reliability:cloneRaceContractValue(reliability),resourceSetup:{strategy:cloneRaceContractValue({startTyreId:selection?.start_tyre_id??null,nextTyreId:selection?.next_tyre_id??null,drySpecificationLocked:Boolean(gs?.raceWeekendState?.race_strategy?.rules_snapshot?.dry_specification_locked),paceMode:selection?.pace_mode??"balanced",fuelPlan:selection?.fuel_plan??null,pitPlan:selection?.pit_plan??null,plannedStopLap:finite(selection?.planned_stop_lap,null),aiControlled:Boolean(entry.teamId&&entry.teamId!==playerTeamId)}),pitCrew:cloneRaceContractValue(difficultyAdjustedPitCrew(managerAdjustedPitCrew(gs,entry.teamId,gs?.raceStrategyWorld?.pitCrews?.[entry.teamId]??null),entry.teamId!==playerTeamId?difficulty.aiPitErrorMultiplier:1)),tyres:cloneRaceContractValue(tyreOptions)},performance:{overall:finite(performance?.overall,70),qualifying:finite(performance?.qualifying,70)+finite(setup?.qualifying_bonus,0)+offset,race:finite(performance?.race,70)+finite(setup?.race_bonus,0)+offset,reliability:finite(performance?.reliability,75),chassis:finite(performance?.chassis,70),power:finite(performance?.power,70),fuelEfficiency:finite(performance?.source?.engine?.fuel_efficiency,null),technicalDelta:cloneRaceContractValue(performance?.technical_delta||{}),wearPenalty:cloneRaceContractValue(performance?.wear_penalty||{}),setup:cloneRaceContractValue(setup)}});
   }
   return cars.sort((a,b)=>a.carId.localeCompare(b.carId));
 }

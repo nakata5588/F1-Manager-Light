@@ -14,6 +14,7 @@
 // from further back, intelligent drivers keep a tighter fuel margin.
 
 import { RACE_ENGINE_MODES } from "./RaceDriverModes.js";
+import { hashSeed } from "../../core/random.js";
 
 const finite=(value,fallback=0)=>{
   if(value===null||value===undefined||value==="")return fallback;
@@ -113,8 +114,15 @@ export function applyRaceAIManagement(state,cars){
     const gapBehindMs=behindRow&&sameLap(behindRow)?finite(behindRow?.intervalMs,null):null;
     const lapsLeft=lapsLeftFor(state,car);
     const margin=fuelMargin(state,car,lapsLeft);
-    const decision=raceAIDecision({car,lapsLeft,margin,gapAheadMs,gapBehindMs,control});
     changed=true;
+    // Career difficulty: now and then the pit wall is slow to react and the
+    // car runs another lap on its previous orders (never under SC/VSC).
+    const errorProb=clamp(finite(car?.performance?.driver?.strategyErrorProb,0),0,0.5);
+    if(errorProb>0&&!NEUTRAL_CONTROL.has(control)&&
+       hashSeed(`${state?.seed??"rw2"}::ai-manager::${text(car?.carId)}::${lap}`)/4294967296<errorProb){
+      return {...car,aiManager:{...(car.aiManager||{}),lap,reason:"hesitated"}};
+    }
+    const decision=raceAIDecision({car,lapsLeft,margin,gapAheadMs,gapBehindMs,control});
     return {
       ...car,
       resources:{...(car.resources||{}),paceMode:decision.paceMode,engineMode:decision.engineMode},
