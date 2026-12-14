@@ -5,6 +5,7 @@
 // source. A career owns the mutable active world and only consults the global
 // source for structural future information and newly eligible entity identity.
 
+import { sponsorContractsForNewSeason } from "../domain/teamEconomy.js";
 import { seasonStartMentalState } from "../domain/driverMentalState.js";
 import { applySeasonTeamReputation } from "../domain/teamReputation.js";
 import { materializeNextSeasonTechnicalWorld } from "../domain/nextSeasonMaterialization.js";
@@ -511,13 +512,10 @@ export function materializeNextCareerSeason(state,targetYearInput){
     teamReputationState:{...(seasonReviewedState?.teamReputationState||{})},
     teamReputationLog:{...(seasonReviewedState?.teamReputationLog||{})},
 
-    // Player-created commercial state survives; historical future sponsor deals
-    // are never injected automatically.
-    sponsorsContracts:(state.sponsorsContracts||[]).filter((sp)=>{
-      const end=num(pick(sp,["end_year","until_year"],targetYear),targetYear);
-      const status=String(sp?.status||"active").toLowerCase();
-      return end>=targetYear&&!["terminated","expired"].includes(status);
-    }),
+    // Running deals carry over and AI teams renew the deals that expire, with
+    // the value following last season's results. Historical future sponsor
+    // deals are never injected automatically.
+    sponsorsContracts:sponsorContractsForNewSeason(state,targetYear),
 
     rules,
     eraSafety,
