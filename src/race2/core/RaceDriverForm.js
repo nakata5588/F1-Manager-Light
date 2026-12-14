@@ -7,6 +7,7 @@
 // live and fast simulation stay identical and old saves keep working.
 
 import { hashSeed } from "../../core/random.js";
+import { RACE_PACE_MODES } from "../../domain/raceTyreModel.js";
 import { raceTrackWetness } from "./RaceResources.js";
 import { raceOnStandingStart } from "./RaceTraffic.js";
 
@@ -42,6 +43,16 @@ export function raceConsistencyLoss(state,car){
   return amplitude*u*u;
 }
 
+/**
+ * Risk from how hard the car is driven: the pace mode (Attack 1.14, Save 0.88)
+ * times the tyre's wear risk (1 on healthy tyres, up to 2 on finished ones).
+ */
+export function raceDrivingRiskMultiplier(car){
+  const pace=RACE_PACE_MODES[String(car?.resources?.paceMode||"balanced")]||RACE_PACE_MODES.balanced;
+  const tyreRisk=clamp(finite(car?.tyre?.risk_multiplier,1),1,2.5);
+  return clamp(finite(pace?.risk_mult,1)*tyreRisk,0.5,3);
+}
+
 /** Probability that this lap contains a mistake. */
 export function raceMistakeProbability(state,car){
   const propensity=attr(car,"mistakePropensity",25);
@@ -53,7 +64,7 @@ export function raceMistakeProbability(state,car){
   const underPressure=battle==="approach"||battle==="side_by_side";
   const pressure=underPressure?1+(100-pressureHandling)/40:1;
   const wet=1+wetness*(100-wetSkill)/35;
-  return clamp(base*pressure*wet,0,0.35);
+  return clamp(base*pressure*wet*raceDrivingRiskMultiplier(car),0,0.35);
 }
 
 export function raceMistakeActive(state,car){
