@@ -295,6 +295,20 @@ export function presentCanonicalRaceEvent(event,context={}){
   }
 
   if(type==="driver_feedback"){
+    const radio={
+      tyres_worn:["The tyres are going off, I'm losing grip.","important"],
+      tyres_finished:["The tyres are finished! I need to box.","critical"],
+      fuel_short:["We won't make the finish on fuel at this pace.","important"],
+      engine_hot:["The engine is running hot, I'm losing power.","important"],
+    }[text(payload?.kind).toLowerCase()];
+    if(radio){
+      return presentation(
+        "Team radio",
+        `${driver}: "${radio[0]}"`,
+        "feedback",
+        radio[1]
+      );
+    }
     if(text(payload?.kind).toLowerCase()==="tyre_weather_mismatch"){
       return presentation(
         "Driver feedback",
