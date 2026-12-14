@@ -7,6 +7,8 @@
 // Physical damage remains owned by CarDamageEngine.
 
 import { raceEngineModeOf } from "./RaceDriverModes.js";
+import { raceTrackWetness } from "./RaceResources.js";
+import { tyreWeatherPenaltyForWetness } from "../../engine/TyreCrossoverEngine.js";
 import { hashSeed } from "../../core/random.js";
 import { selectMechanicalFailureReason } from "../../domain/carReliability.js";
 import { damageFromIncident, mergeDamageStates } from "../../engine/CarDamageEngine.js";
@@ -427,6 +429,21 @@ function applyMechanicalFailures(state,cars){
   return {cars:next,events};
 }
 
+/**
+ * Solo-accident risk on a wet track: more water means more spins, wet skill
+ * reduces it, and the wrong tyres (slicks in the wet) add to it. 1 when dry.
+ */
+export function raceWetAccidentMultiplier(state,car){
+  const wetness=raceTrackWetness(state);
+  if(!(wetness>0.05))return 1;
+  const skill=clamp(finite(car?.performance?.driver?.wetSkill,65),0,100);
+  const skillFactor=clamp(1+(65-skill)/60,0.55,1.6);
+  const mismatch=Math.max(0,tyreWeatherPenaltyForWetness(
+    String(car?.tyre?.category||"dry").toLowerCase(),wetness
+  ));
+  return clamp(1+wetness*1.8*skillFactor+mismatch*0.12,1,4);
+}
+
 function applySoloAccidents(state,cars){
   let next=[...(cars||[])];
   const events=[];
@@ -439,7 +456,9 @@ function applySoloAccidents(state,cars){
     const fraction=movedFraction(state,previous,car);
     if(fraction<=0)continue;
 
-    const totalChance=clamp(car?.reliability?.accidentIncidentChance,0,1);
+    const totalChance=clamp(
+      finite(car?.reliability?.accidentIncidentChance,0)*raceWetAccidentMultiplier(state,car),0,1
+    );
     const probability=raceIncidentHazardProbability(totalChance,fraction);
     const roll=deterministicUnit(state,`accident:${car?.carId}:${state?.tick}`);
     if(roll>=probability)continue;

@@ -15,7 +15,7 @@ const finite=(value,fallback=0)=>{
 export const RACE_ENGINE_MODES=Object.freeze({
   save:Object.freeze({id:"save",label:"Save engine",straightMultiplier:0.993,fuelMultiplier:0.94,temperatureDeltaC:-5,failureMultiplier:0.7}),
   normal:Object.freeze({id:"normal",label:"Normal",straightMultiplier:1,fuelMultiplier:1,temperatureDeltaC:0,failureMultiplier:1}),
-  push:Object.freeze({id:"push",label:"Push engine",straightMultiplier:1.007,fuelMultiplier:1.07,temperatureDeltaC:6,failureMultiplier:1.7}),
+  push:Object.freeze({id:"push",label:"Push engine",straightMultiplier:1.012,fuelMultiplier:1.07,temperatureDeltaC:6,failureMultiplier:1.7}),
 });
 
 /**
