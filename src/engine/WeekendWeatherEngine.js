@@ -69,19 +69,56 @@ function nextState(rng,prev,rainChance,stormChance,wind){
   if(lower(wind)==="high"&&rng.next()<0.34)return "WINDY";
   return rng.next()<0.46?"CLOUDY":"SUNNY";
 }
+// How a session's weather unfolds. Showers come and go: rain that arrives
+// during a session stops again about half the time, and light or heavy rain
+// from the start often eases before the end.
 function segments(rng,state){
-  if(state==="WETTING")return [
-    {from_pct:0,to_pct:0.34,state:"CLOUDY"},
-    {from_pct:0.34,to_pct:1,state:rng.next()<0.20?"HEAVY_RAIN":"LIGHT_RAIN"},
-  ];
-  if(state==="DRYING")return [
-    {from_pct:0,to_pct:0.52,state:"LIGHT_RAIN"},
-    {from_pct:0.52,to_pct:1,state:"DRYING"},
-  ];
-  if(state==="LIGHT_RAIN"&&rng.next()<0.28)return [
-    {from_pct:0,to_pct:0.58,state:"LIGHT_RAIN"},
-    {from_pct:0.58,to_pct:1,state:"DRYING"},
-  ];
+  const between=(low,high)=>Number((low+rng.next()*(high-low)).toFixed(3));
+  if(state==="WETTING"){
+    const arrival=between(0.18,0.55);
+    const rain=rng.next()<0.20?"HEAVY_RAIN":"LIGHT_RAIN";
+    if(rng.next()<0.55){
+      const stop=Number(Math.min(0.92,arrival+between(0.18,0.42)).toFixed(3));
+      return [
+        {from_pct:0,to_pct:arrival,state:"CLOUDY"},
+        {from_pct:arrival,to_pct:stop,state:rain},
+        {from_pct:stop,to_pct:1,state:"DRYING"},
+      ];
+    }
+    return [
+      {from_pct:0,to_pct:arrival,state:"CLOUDY"},
+      {from_pct:arrival,to_pct:1,state:rain},
+    ];
+  }
+  if(state==="DRYING"){
+    const stop=between(0.30,0.62);
+    return [
+      {from_pct:0,to_pct:stop,state:"LIGHT_RAIN"},
+      {from_pct:stop,to_pct:1,state:"DRYING"},
+    ];
+  }
+  if(state==="LIGHT_RAIN"&&rng.next()<0.50){
+    const stop=between(0.35,0.80);
+    return [
+      {from_pct:0,to_pct:stop,state:"LIGHT_RAIN"},
+      {from_pct:stop,to_pct:1,state:"DRYING"},
+    ];
+  }
+  if(state==="HEAVY_RAIN"&&rng.next()<0.45){
+    const ease=between(0.30,0.65);
+    if(rng.next()<0.50){
+      const stop=Number(Math.min(0.92,ease+between(0.15,0.30)).toFixed(3));
+      return [
+        {from_pct:0,to_pct:ease,state:"HEAVY_RAIN"},
+        {from_pct:ease,to_pct:stop,state:"LIGHT_RAIN"},
+        {from_pct:stop,to_pct:1,state:"DRYING"},
+      ];
+    }
+    return [
+      {from_pct:0,to_pct:ease,state:"HEAVY_RAIN"},
+      {from_pct:ease,to_pct:1,state:"LIGHT_RAIN"},
+    ];
+  }
   return [{from_pct:0,to_pct:1,state}];
 }
 function actualSession(gs,gp,s,index,previous){
@@ -426,6 +463,40 @@ function fallbackForecastTiming(gs,weather,forecast){
     source:"team_forecast_fallback",
   };
 }
+// The race's real weather as sorted segments (from_pct/to_pct). Hidden from
+// the player: in-race forecasts read it only through the team's accuracy.
+function raceActualSegments(gs){
+  return (raceWeekendWeatherSession(gs)?.segments||[])
+    .slice()
+    .sort((a,b)=>num(a?.from_pct)-num(b?.from_pct));
+}
+
+// First lap after `lap` where the real weather turns wet (wantWet) or dry.
+function nextWeatherChangeLap(rows,lap,total,wantWet){
+  for(const row of rows){
+    const from=Math.floor(clamp(num(row?.from_pct),0,1)*total)+1;
+    if(from<=lap)continue;
+    if(rainObserved(row?.state)===wantWet)return from;
+  }
+  return null;
+}
+
+// In-race nowcast: the team reads the sky with its forecasting accuracy. The
+// bias is fixed per team and change, and the window narrows as it gets close.
+function nowcastWindow(gs,teamIdValue,changeLap,lap,capability){
+  const lapsAway=Math.max(1,changeLap-lap);
+  const rng=rngFor(gs,`rw-inrace-nowcast-${teamIdValue}-${changeLap}`);
+  const spread=Math.max(1,Math.round(lapsAway*(0.10+(1-capability)*0.45)));
+  const centre=Math.max(1,lapsAway+Math.round((rng.next()-0.5)*spread));
+  return {low:Math.max(1,centre-spread),high:centre+spread,lapsAway};
+}
+
+function lapsText(window){
+  return window.low===window.high
+    ?`about ${window.low} lap${window.low===1?"":"s"}`
+    :`approximately ${window.low}–${window.high} laps`;
+}
+
 export function teamRaceForecast(gs,{currentLap=0,currentWeather=null,totalLaps=null}={}){
   const weather=gs?.raceWeekendState?.weekend_weather;
   const player=String(gs?.team?.team_id??gs?.team?.id??weather?.forecast_team_id??"");
@@ -467,13 +538,38 @@ export function teamRaceForecast(gs,{currentLap=0,currentWeather=null,totalLaps=
     };
   };
 
+  // During the race the message follows the real weather through the
+  // team's nowcast, so it counts down instead of repeating the same text.
+  const actualRows=hasObservation?raceActualSegments(gs):[];
+  const nowcastTo=(wantWet)=>{
+    if(!actualRows.length)return null;
+    const changeLap=nextWeatherChangeLap(actualRows,lap,total,wantWet);
+    return changeLap==null||changeLap>total
+      ?{none:true}
+      :{none:false,...nowcastWindow(gs,player,changeLap,lap,capability)};
+  };
+
   let message;
   if(!hasObservation&&timing.mode==="rain_from_start"){
     message="Rain possible from the opening laps.";
   }else if(observedEasing){
-    message=`Rain is easing; conditions may continue improving over the next ${adaptiveLookahead} laps.`;
+    const more=nowcastTo(true);
+    if(more&&!more.none&&more.lapsAway<=adaptiveLookahead){
+      message=`Rain is easing for now, but more rain is possible in ${lapsText(more)}.`;
+    }else if(more){
+      message="The rain has stopped; the track is drying.";
+    }else{
+      message=`Rain is easing; conditions may continue improving over the next ${adaptiveLookahead} laps.`;
+    }
   }else if(observedWet){
-    if(timing.mode==="rain_easing"){
+    const easing=nowcastTo(false);
+    if(easing&&!easing.none){
+      message=`Rain expected to ease in ${lapsText(easing)}.`;
+    }else if(easing?.none){
+      message=remaining<=adaptiveLookahead
+        ?"Rain expected to continue to the finish."
+        :`No sign of the rain easing in the next ${adaptiveLookahead} laps.`;
+    }else if(timing.mode==="rain_easing"){
       const window=relativeWindow();
       message=window&&!window.passed
         ?`Rain may ease in approximately ${window.low}–${window.high} laps.`
@@ -481,15 +577,20 @@ export function teamRaceForecast(gs,{currentLap=0,currentWeather=null,totalLaps=
     }else{
       message=`Rain may persist for at least ${adaptiveLookahead} laps.`;
     }
-  }else if(timing.mode==="rain_arrival"){
-    const window=relativeWindow();
-    message=window&&!window.passed
-      ?`Rain possible in approximately ${window.low}–${window.high} laps.`
-      :`Rain remains possible within the next ${adaptiveLookahead} laps.`;
-  }else if(hasObservation&&timing.mode==="rain_from_start"){
-    message=`Rain remains possible within the next ${adaptiveLookahead} laps.`;
   }else{
-    message=`No significant rain expected in the next ${adaptiveLookahead} laps.`;
+    const window=timing.mode==="rain_arrival"?relativeWindow():null;
+    const arrival=nowcastTo(true);
+    if(window&&!window.passed){
+      message=`Rain possible in ${lapsText(window)}.`;
+    }else if(arrival&&!arrival.none&&arrival.lapsAway<=adaptiveLookahead){
+      message=`Rain possible in ${lapsText(arrival)}.`;
+    }else if(arrival){
+      message=`No significant rain expected in the next ${adaptiveLookahead} laps.`;
+    }else if(timing.mode==="rain_arrival"||(hasObservation&&timing.mode==="rain_from_start")){
+      message=`Rain remains possible within the next ${adaptiveLookahead} laps.`;
+    }else{
+      message=`No significant rain expected in the next ${adaptiveLookahead} laps.`;
+    }
   }
 
   return {
