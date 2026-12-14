@@ -331,6 +331,19 @@ export function tyreEnvironmentalWearMultiplier(state){
   );
 }
 
+/**
+ * Rain tyres on a dry or drying track overheat their soft tread and wear
+ * fast: intermediates up to 2.5x on a dry track, full wets up to 4x. Slicks
+ * are not affected (the water cools them).
+ */
+export function tyreWeatherWearMultiplier(category,wetnessInput){
+  const wetness=clamp(finite(wetnessInput,0),0,1);
+  const kind=String(category||"dry").toLowerCase();
+  if(kind==="intermediate"&&wetness<0.12)return 1+(0.12-wetness)/0.12*1.5;
+  if(kind==="wet"&&wetness<0.35)return 1+(0.35-wetness)/0.35*3;
+  return 1;
+}
+
 export function canonicalProjectedTyreWearPerLap(state,car){
   const tyre=car?.tyre||{};
   if(!tyre?.tyre_id)return 0;
@@ -344,7 +357,8 @@ export function canonicalProjectedTyreWearPerLap(state,car){
     wearDriverMult:tyreWearDriverMultiplier(car),
     hotWearMult:
       tyreThermalStressMultiplier(tyre,temperature)*
-      tyreEnvironmentalWearMultiplier(state),
+      tyreEnvironmentalWearMultiplier(state)*
+      tyreWeatherWearMultiplier(tyre?.category,raceTrackWetness(state)),
   });
 }
 
