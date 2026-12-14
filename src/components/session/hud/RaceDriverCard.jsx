@@ -50,6 +50,12 @@ export function RaceDriverCard({row,behind,teammate,drivers,view}){
   const pitCall=row.pit_call||null;
   const inPit=Boolean(row.pit_state?.active);
   const damaged=(row.damaged_components||[]).length>0;
+  const penaltyS=finite(row.penalty_time_s,0);
+  const penaltyNote=[
+    row.drive_through_active?"serving drive-through":row.drive_through_pending?"drive-through to serve":null,
+    penaltyS>0?`+${penaltyS%1?penaltyS.toFixed(1):penaltyS}s on race time`:null,
+    row.under_investigation?"under investigation":null,
+  ].filter(Boolean);
   const tyreOptions=row.tyre_options||[];
   const box=()=>{
     const command={type:"pit"};
@@ -65,6 +71,7 @@ export function RaceDriverCard({row,behind,teammate,drivers,view}){
         <div className="truncate text-[13px] font-black text-slate-50"><span className="mr-1.5 text-slate-400">P{row.position}</span>{driverName(drivers,row.driver_id)}</div>
         <div className="text-[9px] font-black tracking-[0.14em] text-amber-200">
           {row.retired?`DNF · ${String(row.retirement_reason||"retired").replaceAll("_"," ").toUpperCase()}`
+            :row.drive_through_active?"DRIVE-THROUGH"
             :inPit?`PIT · ${String(row.pit_state?.phase||"").replaceAll("_"," ").toUpperCase()}`
             :`LAP ${finite(row.lap,1)}${finite(row.pit_count,0)?` · ${row.pit_count} STOP${row.pit_count>1?"S":""}`:""}`}
         </div>
@@ -78,6 +85,7 @@ export function RaceDriverCard({row,behind,teammate,drivers,view}){
       <TyreGauge tyre={row.tyre}/>
       <StatBar label="Fuel" value={fuel==null?0:Math.min(100,fuel/1.6)} text={fuel==null?"—":`${fuel.toFixed(1)}kg/${lapsLeft}L`} tone="bg-sky-400"/>
     </div>
+    {penaltyNote.length?<div className="mt-1 text-[9px] font-bold text-amber-300">Stewards: {penaltyNote.join(" · ")}</div>:null}
     {damaged?<div className="mt-1 text-[9px] font-bold text-rose-300">Damage: {row.damaged_components.join(", ").replaceAll("_"," ")}{finite(row.damage_pace_loss_s_per_lap,0)>0?` (−${Number(row.damage_pace_loss_s_per_lap).toFixed(1)}s/lap)`:""}</div>:null}
     <Row label="Pace">{PACE.map(([id,label])=><Chip key={id} disabled={disabled} active={String(row.current_pace||"balanced")===id}
       onClick={()=>send({type:"pace",paceMode:id})}>{label}</Chip>)}</Row>

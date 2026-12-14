@@ -11,6 +11,7 @@ import { carReliabilityProfile, mechanicalFailureChance } from "../../domain/car
 import { eraRaceAttrition, seasonAverageReliability } from "../../domain/raceAttrition.js";
 import { driverCondition } from "../../domain/driverRating.js";
 import { difficultyProfile } from "../../domain/difficultyProfile.js";
+import { racePenaltyRulesForYear } from "../../domain/racePenaltyRules.js";
 import {
   accidentConditionalRetirementChance,
   accidentIncidentChance,
@@ -226,5 +227,5 @@ export function buildRaceWeekendInput(gs,{gp=null,engineVersion=null}={}){
   const weatherSourceState={...gs,raceEntryState:{...(gs?.raceEntryState||{}),entries:entries.map((entry)=>({driver_id:entry.driverId,team_id:entry.teamId,car_id:entry.carId,status:entry.status}))}};
   const weatherTimeline=track?buildTrackWeatherTimeline(weatherSourceState,weatherSnapshot||{},{track_id:track.trackId,laps:track.laps,drainage_rating:finite(track?.traits?.drainage,0.5)}):[];
   const weather={...(weatherSnapshot||{}),timeline:cloneRaceContractValue(weatherTimeline)};
-  return {schemaVersion:RACE_WEEKEND_CONTRACT_VERSION,engineVersion:lockedEngine,weekendKey:weekend?.key??null,seed:getSaveSeed(gs),year,round:finite(weekend?.round,roundIndex==null?null:roundIndex+1),gp:normalizedGp(gp,weekend),entries:cloneRaceContractValue(entries),drivers:normalizedDrivers(gs,entries),cars:normalizedCars(gs,entries),rules:cloneRaceContractValue({qualifying:weekend?.qualifying_rule_snapshot??null,race:weekend?.race_strategy?.rules_snapshot??null,points:gs?.pointsSystem??null}),track:cloneRaceContractValue(track),weather:cloneRaceContractValue(weather),raceControl:cloneRaceContractValue({rules:raceControlRulesForYear(year)}),startingGrid:cloneRaceContractValue(weekend?.startingGrid?.rows??weekend?.grid??[])};
+  return {schemaVersion:RACE_WEEKEND_CONTRACT_VERSION,engineVersion:lockedEngine,weekendKey:weekend?.key??null,seed:getSaveSeed(gs),year,round:finite(weekend?.round,roundIndex==null?null:roundIndex+1),gp:normalizedGp(gp,weekend),entries:cloneRaceContractValue(entries),drivers:normalizedDrivers(gs,entries),cars:normalizedCars(gs,entries),rules:cloneRaceContractValue({qualifying:weekend?.qualifying_rule_snapshot??null,race:weekend?.race_strategy?.rules_snapshot??null,points:gs?.pointsSystem??null,penalties:racePenaltyRulesForYear(year,Array.isArray(gs?.dbPenaltiesRules)&&gs.dbPenaltiesRules.length?gs.dbPenaltiesRules:gs?.penaltiesRules)}),track:cloneRaceContractValue(track),weather:cloneRaceContractValue(weather),raceControl:cloneRaceContractValue({rules:raceControlRulesForYear(year)}),startingGrid:cloneRaceContractValue(weekend?.startingGrid?.rows??weekend?.grid??[])};
 }

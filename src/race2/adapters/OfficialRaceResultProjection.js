@@ -3,6 +3,8 @@
 // post-race archive pipeline. This is a projection only: no race simulation,
 // ordering or timing is recalculated here.
 
+import { racePenaltySummary } from "../core/RacePenalties.js";
+
 export const CANONICAL_RACE_RESULT_SOURCE="rw8.14j_canonical_race_result";
 
 const finite=(value,fallback=null)=>{
@@ -139,6 +141,7 @@ export function projectCanonicalRaceStateToOfficialRows(gs,state){
     const pitStops=pitStopRows(car);
     const completedLaps=Math.max(0,Math.floor(finite(row?.completedLaps,car?.completedLaps??0)));
     const finishTimeMs=finite(row?.finishTimeMs,finite(car?.finishTimeMs,null));
+    const penalties=racePenaltySummary(car);
 
     return {
       pos:finite(row?.position,index+1),
@@ -169,6 +172,8 @@ export function projectCanonicalRaceStateToOfficialRows(gs,state){
       damaged_components:damageComponents(car?.damage),
       damage_pace_loss_s_per_lap:finite(car?.damage?.pace_loss_s_per_lap,0),
       pit_stops:pitStops,
+      penalty_time_ms:retired?0:Math.round(penalties.time_s*1000),
+      penalties:penalties.penalties,
       stints:[],
       finish_tyre_id:car?.tyre?.tyre_id??null,
       tyre_condition_finish:finite(car?.tyre?.condition,null),
