@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import Slider from "@/components/ui/slider";
 import { useGame } from "@/state/GameStore";
+import { DIFFICULTY_LEVELS, applyCareerDifficulty, difficultyProfile } from "@/domain/difficultyProfile.js";
 
 /** Helpers locais */
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
@@ -17,11 +18,12 @@ const pickRandom = (arr, n) => {
   }
   return out;
 };
-const difficulties = [
-  { key: "easy", label: "Easy", budgetMul: 1.25 },
-  { key: "normal", label: "Normal", budgetMul: 1.0 },
-  { key: "hard", label: "Hard", budgetMul: 0.85 },
-];
+// Same levels and budget multipliers as the career difficulty profile.
+const difficulties = DIFFICULTY_LEVELS.map((level) => ({
+  key: level.id,
+  label: level.label,
+  budgetMul: difficultyProfile({ careerMeta: { difficulty: level.id } }).playerBudgetMultiplier,
+}));
 
 // Nome de piloto robusto p/ schemas diferentes (inclui driver_name do Excel)
 function driverLabel(d = {}) {
@@ -207,7 +209,13 @@ export default function CreateTeam() {
       manager: startContext?.manager || null,
     };
     const ok = startNewGameFromCreateTeam(payload);
-    if (ok) navigate("/Home");
+    if (ok) {
+      // Store the career difficulty; the budget chosen here already includes it.
+      useGame.setState((state) => ({
+        gameState: applyCareerDifficulty(state.gameState, difficulty, { startingBudget: computedBudget }),
+      }));
+      navigate("/Home");
+    }
   };
 
   return (
