@@ -74,8 +74,7 @@ function plannedStopLap(car){
   return value==null?null:Math.max(1,Math.round(value));
 }
 
-function stopEntryAbsoluteM(state,car){
-  const lap=plannedStopLap(car);
+function entryAbsoluteForLap(state,lap){
   const length=Math.max(1,finite(state?.track?.lengthM,1));
   if(lap==null)return null;
   const entry=finite(state?.track?.pitLane?.entryM,null);
@@ -84,18 +83,51 @@ function stopEntryAbsoluteM(state,car){
     :(lap-1)*length+entry;
 }
 
-function stopExitAbsoluteM(state,car){
-  const lap=plannedStopLap(car);
+function exitAbsoluteForLap(state,lap){
   const length=Math.max(1,finite(state?.track?.lengthM,1));
   if(lap==null)return null;
   const entry=finite(state?.track?.pitLane?.entryM,null);
   const exit=finite(state?.track?.pitLane?.exitM,null);
-  const entryAbs=stopEntryAbsoluteM(state,car);
+  const entryAbs=entryAbsoluteForLap(state,lap);
   if(exit==null||entryAbs==null)return entryAbs;
   if(entry==null)return lap*length+exit;
   return exit<=entry
     ?lap*length+exit
     :(lap-1)*length+exit;
+}
+
+function stopEntryAbsoluteM(state,car){
+  return entryAbsoluteForLap(state,plannedStopLap(car));
+}
+
+function stopExitAbsoluteM(state,car){
+  return exitAbsoluteForLap(state,plannedStopLap(car));
+}
+
+// A drive-through is served on the first pit entry the car reaches once the
+// team has been told (never under a Safety Car, VSC or red flag).
+function pendingDriveThrough(car){
+  const pending=car?.penaltyState?.pendingDriveThrough;
+  return pending&&typeof pending==="object"?pending:null;
+}
+
+function driveThroughLap(state,previous,proposed){
+  const pending=pendingDriveThrough(previous);
+  if(!pending||previous?.pitState?.active)return null;
+  if(previous?.dnf||["dnf","finished"].includes(String(previous?.status||"")))return null;
+  const mode=String(state?.raceControlState?.mode??"GREEN").toUpperCase();
+  if(["SAFETY_CAR","VSC","RED_FLAG"].includes(mode))return null;
+  const length=Math.max(1,finite(state?.track?.lengthM,1));
+  const from=finite(previous?.absoluteDistanceM,0);
+  const to=finite(proposed?.absoluteDistanceM,from);
+  const laps=Math.max(1,Math.round(finite(state?.session?.lapLimit,state?.track?.laps??1)));
+  for(const lap of [Math.floor(from/length)+1,Math.floor(from/length)+2]){
+    if(lap>laps)continue;
+    const entry=entryAbsoluteForLap(state,lap);
+    if(entry==null||entry<finite(pending?.notBeforeAbsoluteM,0))continue;
+    if(from<entry&&to>=entry)return lap;
+  }
+  return null;
 }
 
 function fuelRequiredToFinishKg(state,car,fromAbsoluteM){
@@ -174,6 +206,39 @@ function physicalPitPhases(lossPhases,trackTransitS){
     };
   }
   return phases;
+}
+
+function driveThroughPlan(state,car,entryAbsoluteM,exitAbsoluteM,lap){
+  const laneLossS=pitLaneLossSeconds(state?.track,24);
+  const trackTransitS=raceLineTransitSeconds(state,car,entryAbsoluteM,exitAbsoluteM);
+  const stop={
+    lap,
+    reason:"drive_through_penalty",
+    drive_through:true,
+    penalty_offence:pendingDriveThrough(car)?.offence??null,
+    tyre_from:car?.tyre?.tyre_id??null,
+    tyre_to:car?.tyre?.tyre_id??null,
+    tyre_changed:false,
+    refuelled:false,
+    fuel_added_kg:0,
+    fuel_target_kg:round(finite(car?.fuelKg,0),6),
+    expected_stationary_s:0,
+    stationary_s:0,
+    tasks:[],
+    repair:null,
+    crew_error:false,
+    crew_error_delay_s:0,
+    pit_lane_loss_s:round(laneLossS,3),
+    track_transit_s:round(trackTransitS,3),
+    total_loss_s:round(laneLossS,3),
+  };
+  const lossPhases=normalisePitPhaseDurations(stop)
+    .filter((row)=>row?.phase!=="pit_queue");
+  return {
+    stop,
+    phases:physicalPitPhases(lossPhases,trackTransitS),
+    tyreChoice:null,
+  };
 }
 
 function servicePlan(state,car,entryAbsoluteM,exitAbsoluteM){
@@ -263,19 +328,27 @@ function firstPositivePhase(phases){
   return {index,phase:phases?.[index]??{phase:"pit_entry",duration_ms:0}};
 }
 
-function beginPitStop(state,previous,proposed){
-  const entryAbsoluteM=stopEntryAbsoluteM(state,previous);
+function beginPitStop(state,previous,proposed,{driveThroughLap:dtLap=null}={}){
+  const driveThrough=dtLap!=null;
+  const entryAbsoluteM=driveThrough?entryAbsoluteForLap(state,dtLap):stopEntryAbsoluteM(state,previous);
   if(entryAbsoluteM==null)return proposed;
-  const exitAbsoluteM=Math.max(entryAbsoluteM,finite(stopExitAbsoluteM(state,previous),entryAbsoluteM));
-  const {stop,phases,tyreChoice}=servicePlan(
-    state,
-    previous,
+  const exitAbsoluteM=Math.max(
     entryAbsoluteM,
-    exitAbsoluteM
+    finite(driveThrough?exitAbsoluteForLap(state,dtLap):stopExitAbsoluteM(state,previous),entryAbsoluteM)
   );
+  const {stop,phases,tyreChoice}=driveThrough
+    ?driveThroughPlan(state,previous,entryAbsoluteM,exitAbsoluteM,dtLap)
+    :servicePlan(
+      state,
+      previous,
+      entryAbsoluteM,
+      exitAbsoluteM
+    );
   const first=firstPositivePhase(phases);
   const boxAbsoluteM=entryAbsoluteM+(exitAbsoluteM-entryAbsoluteM)*0.52;
-  const sequence=Math.max(1,Math.floor(finite(previous?.pitState?.stopSequence,0))+1);
+  const sequence=driveThrough
+    ?Math.max(0,Math.floor(finite(previous?.pitState?.stopSequence,0)))
+    :Math.max(1,Math.floor(finite(previous?.pitState?.stopSequence,0))+1);
 
   return {
     ...proposed,
@@ -295,7 +368,7 @@ function beginPitStop(state,previous,proposed){
       active:true,
       completed:false,
       stopSequence:sequence,
-      plannedStopLap:plannedStopLap(previous),
+      plannedStopLap:driveThrough?dtLap:plannedStopLap(previous),
       entryAbsoluteM:round(entryAbsoluteM,6),
       boxAbsoluteM:round(boxAbsoluteM,6),
       exitAbsoluteM:round(exitAbsoluteM,6),
@@ -460,7 +533,27 @@ function advanceActivePit(state,car,stepMs,{boxOccupied=false}={}){
   const distanceAlong=((absolute%length)+length)%length;
   const sector=trackSectorAtDistance(state?.track,distanceAlong)??1;
 
-  if(pit.completed){
+  if(pit.completed&&pit?.service?.drive_through){
+    pit={
+      ...pit,
+      status:"track",
+      active:false,
+      completed:true,
+    };
+    const penaltyState=next?.penaltyState||{};
+    next={
+      ...next,
+      penaltyState:{
+        ...penaltyState,
+        pendingDriveThrough:null,
+        history:(Array.isArray(penaltyState?.history)?penaltyState.history:[]).map((row)=>
+          row?.status==="pending"&&row?.type==="drive_through"
+            ?{...row,status:"served",servedLap:pit.plannedStopLap,lossMs:Math.round(finite(pit?.lossElapsedMs,0))}
+            :row
+        ),
+      },
+    };
+  }else if(pit.completed){
     const record={
       stopSequence:pit.stopSequence,
       lap:pit.plannedStopLap,
@@ -580,7 +673,8 @@ export function advanceRacePitStops(state,proposedCars,{stepMs=100}={}){
       if(phaseIsBoxOccupying(proposed?.pitState?.phase)&&team)boxes.add(team);
       if(ownOccupying&&!phaseIsBoxOccupying(proposed?.pitState?.phase)&&team)boxes.delete(team);
 
-      if(!beforeService&&proposed?.pitState?.serviceApplied){
+      const driveThrough=Boolean(proposed?.pitState?.service?.drive_through);
+      if(!driveThrough&&!beforeService&&proposed?.pitState?.serviceApplied){
         events.push(event("pit_service_completed",state,proposed,{
           stopSequence:proposed.pitState.stopSequence,
           reason:proposed?.pitState?.service?.reason??null,
@@ -603,7 +697,14 @@ export function advanceRacePitStops(state,proposedCars,{stepMs=100}={}){
           crewError:Boolean(proposed?.pitState?.service?.crew_error),
         }));
       }
-      if(beforePhase!=="completed"&&proposed?.pitState?.completed){
+      if(driveThrough&&beforePhase!=="completed"&&proposed?.pitState?.completed){
+        events.push(event("penalty_served",state,proposed,{
+          penaltyType:"drive_through",
+          offence:proposed?.pitState?.service?.penalty_offence??null,
+          lap:proposed?.pitState?.plannedStopLap??null,
+          lossMs:Math.round(finite(proposed?.pitState?.lossElapsedMs,0)),
+        }));
+      }else if(beforePhase!=="completed"&&proposed?.pitState?.completed){
         events.push(event("pit_exit",state,proposed,{
           stopSequence:proposed.pitState.stopSequence,
           lossMs:proposed.pitState.lossElapsedMs,
@@ -618,6 +719,7 @@ export function advanceRacePitStops(state,proposedCars,{stepMs=100}={}){
       continue;
     }
 
+    // A planned stop on the same lap goes first; the drive-through waits a lap.
     if(pitTriggerCrossed(state,previous,proposed)){
       proposed=beginPitStop(state,previous,proposed);
       cars=setCar(cars,proposed);
@@ -626,6 +728,19 @@ export function advanceRacePitStops(state,proposedCars,{stepMs=100}={}){
         plannedStopLap:proposed.pitState.plannedStopLap,
         reason:proposed?.pitState?.service?.reason??null,
         tyreTo:proposed?.pitState?.service?.tyre_to??null,
+      }));
+      continue;
+    }
+    const dtLap=driveThroughLap(state,previous,proposed);
+    if(dtLap!=null){
+      proposed=beginPitStop(state,previous,proposed,{driveThroughLap:dtLap});
+      cars=setCar(cars,proposed);
+      events.push(event("pit_entry",state,proposed,{
+        stopSequence:proposed.pitState.stopSequence,
+        plannedStopLap:dtLap,
+        reason:"drive_through_penalty",
+        driveThrough:true,
+        tyreTo:null,
       }));
     }
   }
