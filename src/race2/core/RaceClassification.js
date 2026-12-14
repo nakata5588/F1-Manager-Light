@@ -59,14 +59,21 @@ export function canonicalTimingReferenceSpeedMs(state){
   return 55;
 }
 
+// Official race time: time at the flag plus any time penalties.
+function officialFinishTimeMs(car){
+  const finish=finite(car?.finishTimeMs,null);
+  if(finish==null)return null;
+  return finish+Math.max(0,finite(car?.penaltyState?.timeMs,0));
+}
+
 function compareCars(a,b){
   const distanceA=finite(a?.absoluteDistanceM,0);
   const distanceB=finite(b?.absoluteDistanceM,0);
   if(distanceA!==distanceB)return distanceB-distanceA;
 
   if(a?.status==="finished"&&b?.status==="finished"){
-    const finishA=finite(a?.finishTimeMs,null);
-    const finishB=finite(b?.finishTimeMs,null);
+    const finishA=officialFinishTimeMs(a);
+    const finishB=officialFinishTimeMs(b);
     if(finishA!=null&&finishB!=null&&finishA!==finishB)return finishA-finishB;
     if(finishA!=null&&finishB==null)return -1;
     if(finishA==null&&finishB!=null)return 1;
@@ -104,7 +111,7 @@ export function buildRaceClassification(state){
   const referenceSpeedMs=canonicalTimingReferenceSpeedMs(state);
   const leader=ordered[0];
   const leaderDistance=finite(leader?.absoluteDistanceM,0);
-  const leaderFinish=finite(leader?.finishTimeMs,null);
+  const leaderFinish=officialFinishTimeMs(leader);
 
   return ordered.map((car,index)=>{
     const previous=index>0?ordered[index-1]:null;
@@ -115,7 +122,7 @@ export function buildRaceClassification(state){
     const lapsBehind=lengthM==null?0:Math.max(0,Math.floor((gapToLeaderM+1e-9)/lengthM));
     const intervalLaps=lengthM==null?0:Math.max(0,Math.floor((intervalM+1e-9)/lengthM));
 
-    const finishTime=finite(car?.finishTimeMs,null);
+    const finishTime=officialFinishTimeMs(car);
     let gapToLeaderMs=null;
     let intervalMs=null;
 
@@ -128,7 +135,7 @@ export function buildRaceClassification(state){
       finishTime!=null&&leaderFinish!=null
     ){
       gapToLeaderMs=Math.max(0,Math.round(finishTime-leaderFinish));
-      const previousFinish=finite(previous?.finishTimeMs,null);
+      const previousFinish=officialFinishTimeMs(previous);
       intervalMs=previous?.status==="finished"&&previousFinish!=null
         ?Math.max(0,Math.round(finishTime-previousFinish))
         :null;
@@ -155,6 +162,7 @@ export function buildRaceClassification(state){
       lapsBehind,
       timingBasis:rowTimingBasis(car,{leader:index===0,leaderCar:leader,lapsBehind}),
       finishTimeMs:finishTime==null?null:round(finishTime,3),
+      penaltyTimeMs:Math.max(0,finite(car?.penaltyState?.timeMs,0)),
       lastLapMs:round(car?.lastLapMs,3),
       previousLapMs:round(car?.previousLapMs,3),
       lastLapDeltaMs:round(car?.lastLapDeltaMs,3),

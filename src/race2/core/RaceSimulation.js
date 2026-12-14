@@ -29,6 +29,7 @@ import { planCanonicalPitStrategies } from "./RacePitStrategy.js";
 import { applyRaceAIManagement } from "./RaceAIManager.js";
 import { applyDueRaceCommands } from "./RaceCommands.js";
 import { advanceRetirementTrackside, resolveRaceIncidents } from "./RaceIncidents.js";
+import { resolveRacePenalties } from "./RacePenalties.js";
 import { advanceRaceConditions, trackStateFromWeatherRow } from "./RaceConditions.js";
 import {
   advanceRedFlagSuspension,
@@ -438,12 +439,12 @@ export function stepRaceState(state,{onStepDiagnostic=null,diagnosticSampleEvery
   const positionByCar=new Map(
     postPhysicsClassification.map((row)=>[String(row?.carId??""),row?.position])
   );
-  const cars=applyCanonicalLapTiming(
+  const timedCars=applyCanonicalLapTiming(
     state,
     retirementLifecycle.cars,
     {stepMs,positionByCar}
   );
-  const rawEvents=[
+  const stepEvents=[
     ...(commands.events||[]),
     ...(pits.events||[]),
     ...(teamOrders.events||[]),
@@ -453,6 +454,10 @@ export function stepRaceState(state,{onStepDiagnostic=null,diagnosticSampleEvery
     ...(conditions.events||[]),
     ...(lifecycle.events||[]),
   ];
+  // Race stewards: investigations, time penalties and drive-throughs.
+  const penalties=resolveRacePenalties(workingState,timedCars,stepEvents);
+  const cars=penalties.cars;
+  const rawEvents=[...stepEvents,...(penalties.events||[])];
   const generatedEvents=sequencedEvents(state,rawEvents);
   const allResolved=cars.length>0&&cars.every((car)=>car?.dnf||car?.status==="dnf"||car?.status==="finished");
   const status=allResolved?"finished":"running";
