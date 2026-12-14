@@ -1,19 +1,21 @@
 [
   {
-    "rule_id": "pen_unsafe_release",
-    "year_from": 1980,
-    "year_to": 2024,
+    "rule_id": "pen_jump_start_1min",
+    "offence": "jump_start",
+    "year_from": 1950,
+    "year_to": 1990,
     "type": "time",
-    "trigger": "Unsafe release in pit lane",
-    "value": 10,
+    "trigger": "False start detected",
+    "value": 60,
     "units": "seconds",
-    "applies_to": "team",
+    "applies_to": "driver",
     "during": "race",
-    "notes": "Standard time penalty."
+    "notes": "One minute added to the race time (e.g. Pironi, Canada 1980; Berger, Canada 1990)."
   },
   {
     "rule_id": "pen_jump_start",
-    "year_from": 1980,
+    "offence": "jump_start",
+    "year_from": 1991,
     "year_to": 2024,
     "type": "drive_through",
     "trigger": "False start detected",
@@ -21,11 +23,12 @@
     "units": "event",
     "applies_to": "driver",
     "during": "race",
-    "notes": "Drive-through penalty."
+    "notes": "Drive-through penalty (stop-go in some seasons)."
   },
   {
     "rule_id": "pen_speeding_pit",
-    "year_from": 1980,
+    "offence": "pit_speeding",
+    "year_from": 1994,
     "year_to": 2024,
     "type": "drive_through",
     "trigger": "Pit-lane speeding",
@@ -33,7 +36,59 @@
     "units": "event",
     "applies_to": "driver",
     "during": "race",
-    "notes": "Drive-through; time penalty if late race."
+    "notes": "Pit-lane speed limits were introduced in 1994."
+  },
+  {
+    "rule_id": "pen_unsafe_release_dt",
+    "offence": "unsafe_release",
+    "year_from": 2005,
+    "year_to": 2013,
+    "type": "drive_through",
+    "trigger": "Unsafe release in pit lane",
+    "value": 1,
+    "units": "event",
+    "applies_to": "team",
+    "during": "race",
+    "notes": "Approximate era of drive-through sanctions."
+  },
+  {
+    "rule_id": "pen_unsafe_release",
+    "offence": "unsafe_release",
+    "year_from": 2014,
+    "year_to": 2024,
+    "type": "time",
+    "trigger": "Unsafe release in pit lane",
+    "value": 10,
+    "units": "seconds",
+    "applies_to": "team",
+    "during": "race",
+    "notes": "Time penalties were introduced in 2014."
+  },
+  {
+    "rule_id": "pen_causing_collision_dt",
+    "offence": "causing_collision",
+    "year_from": 2003,
+    "year_to": 2013,
+    "type": "drive_through",
+    "trigger": "Causing a collision",
+    "value": 1,
+    "units": "event",
+    "applies_to": "driver",
+    "during": "race",
+    "notes": "Approximate era of drive-through sanctions."
+  },
+  {
+    "rule_id": "pen_causing_collision",
+    "offence": "causing_collision",
+    "year_from": 2014,
+    "year_to": 2024,
+    "type": "time",
+    "trigger": "Causing a collision",
+    "value": 10,
+    "units": "seconds",
+    "applies_to": "driver",
+    "during": "race",
+    "notes": "Time penalties were introduced in 2014."
   },
   {
     "rule_id": "pen_blocking_quali",

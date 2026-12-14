@@ -92,10 +92,28 @@ export function raceInLaunchPhase(state,car){
   return raceOnStandingStart(state,car,RACE_LAUNCH_DISTANCE_M);
 }
 
+/**
+ * Chance of moving before the lights go out: about one car in 250, a little
+ * higher for aggressive or error-prone drivers.
+ */
+export function raceJumpStartProbability(car){
+  const aggression=attr(car,"aggression",60);
+  const mistakes=attr(car,"mistakePropensity",25);
+  return clamp(0.002+Math.max(0,aggression-55)*0.00008+Math.max(0,mistakes-25)*0.00006,0.001,0.012);
+}
+
+/** True when this car jumps the start (fixed by the race seed). */
+export function raceJumpStart(state,car){
+  if(!car?.performance?.driver)return false;
+  return unit(state,`jump-start:${car?.carId}`)<raceJumpStartProbability(car);
+}
+
 /** Reaction time at the lights, with a rare bogged start. */
 export function raceLaunchReactionMs(state,car){
   const launch=attr(car,"startLaunch",65);
   const jitter=unit(state,`launch-reaction:${car?.carId}`);
+  // A jumped start leaves before the lights go out.
+  if(raceJumpStart(state,car))return jitter*40;
   const bogChance=0.015+(100-launch)*0.0006;
   const bogged=unit(state,`launch-bog:${car?.carId}`)<bogChance;
   return 150+(100-launch)*5+jitter*200+(bogged?800+jitter*700:0);

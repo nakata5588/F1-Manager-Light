@@ -187,6 +187,9 @@ export function createRaceState(input,{stepMs=DEFAULT_RACE_STEP_MS}={}){
     },
     status:"ready",
     track:cloneRaceContractValue(input.track),
+    penaltyRules:input?.rules?.penalties&&typeof input.rules.penalties==="object"
+      ?cloneRaceContractValue(input.rules.penalties)
+      :null,
     cars,
     classification:[],
     timingState:null,
