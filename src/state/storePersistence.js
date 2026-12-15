@@ -7,7 +7,7 @@ import { normalizeManagerProfile } from "@/domain/managerProfile";
 import { applyPlayerManagerTeamPrincipalAppointment } from "@/domain/managerEmployment";
 import { prepareGameStateForSave } from "@/core/saveSafety";
 import { legacyCompatibleSaveState } from "@/core/saveSections";
-import { normalizeRaceWeekendResumeState } from "@/domain/raceWeekendResume";
+import { normalizeRaceWeekendResumeState, retireLegacyRaceWeekend } from "@/domain/raceWeekendResume";
 import { buildSessionRecoverySnapshot } from "@/domain/sessionRecovery";
 import { mergeUserSettings, readUserSettings } from "@/domain/userPreferences";
 import { canonicalTeamName } from "@/domain/teamIdentity";
@@ -108,7 +108,7 @@ export function hydrateLoadedGameState(saved) {
     managerEmploymentState: saved?.managerEmploymentState && typeof saved.managerEmploymentState==="object" ? saved.managerEmploymentState : {},
     managerControlArchive: saved?.managerControlArchive && typeof saved.managerControlArchive==="object" ? saved.managerControlArchive : {},
     raceEntryState: saved?.raceEntryState || null,
-    raceWeekendState: normalizeRaceWeekendResumeState(saved?.raceWeekendState),
+    raceWeekendState: normalizeRaceWeekendResumeState(retireLegacyRaceWeekend(saved?.raceWeekendState)),
     financeLog: Array.isArray(saved?.financeLog) ? saved.financeLog : [],
     finances: saved?.finances || null,
     showSeasonSummary: false,

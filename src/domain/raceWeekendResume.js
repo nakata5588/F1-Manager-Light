@@ -18,6 +18,33 @@ function canonicalRaceState(weekend){
   return weekend?.canonical_race_runtime?.state||null;
 }
 
+/**
+ * The Legacy race engine is retired. A weekend saved on it (engine_version
+ * "legacy" or missing) moves to RW2 when the save is loaded. Its sessions,
+ * qualifying and starting grid stay; a Legacy live race that was in progress
+ * is dropped, so that race restarts from its starting grid on RW2. Results
+ * that were already archived are restored as before.
+ */
+export function retireLegacyRaceWeekend(weekend){
+  if(!weekend||typeof weekend!=="object")return weekend??null;
+  const engine=normalizeRaceWeekendEngineVersion(weekend.engine_version,{
+    fallback:RACE_WEEKEND_ENGINES.LEGACY,
+  });
+  if(engine===RACE_WEEKEND_ENGINES.RW2)return weekend;
+  const {live_race:liveRace,...rest}=weekend;
+  return {
+    ...rest,
+    // A race that was running stays on the race; it restarts from the grid.
+    ...(liveRaceIsInProgress(liveRace)?{phase:"race",active_session_id:"race"}:{}),
+    engine_version:RACE_WEEKEND_ENGINES.RW2,
+    legacy_engine_retired:{
+      from_engine:String(weekend.engine_version||RACE_WEEKEND_ENGINES.LEGACY),
+      phase:String(weekend.phase||"")||null,
+      live_race_discarded:Boolean(liveRace),
+    },
+  };
+}
+
 export function raceWeekendCanFinalizeLiveRace(weekend) {
   if (!weekend || String(weekend.phase || "") !== "race") return false;
   const canonical=canonicalRaceState(weekend);
