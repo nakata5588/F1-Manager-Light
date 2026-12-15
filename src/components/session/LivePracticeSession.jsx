@@ -21,6 +21,8 @@ import { weekendWeatherSession } from "../../engine/WeekendWeatherEngine.js";
 import { raceWeekendEngineVersion } from "../../race2/gateway/RaceWeekendGateway.js";
 import { RACE_WEEKEND_ENGINES } from "../../race2/contracts/raceContracts.js";
 import { SETUP_CONTROLS, setupControlsForYear } from "../../domain/carSetup.js";
+import { driverRaceEngineerAssignment } from "../../domain/driverStaffAssignments.js";
+import { staffRoleRatingForStaff } from "../../domain/staffPerformance.js";
 import { shortName, driverName, teamName, teamVisualPalette } from "../race2/RaceViewRebuild.jsx";
 import {
   ActionButton,
@@ -36,6 +38,17 @@ import {
 } from "./hud/SessionHud.jsx";
 
 const CanvasTrackViewport=lazy(()=>import("../raceview/RaceViewCanvas.jsx").then((module)=>({default:module.CanvasTrackViewport})));
+
+// Race engineer skill for a driver (assigned engineer's role score).
+function raceEngineerSkill(gs,driverId){
+  try{
+    const assignment=driverRaceEngineerAssignment(gs,driverId);
+    const staffId=assignment?.staff_id??assignment?.staffId;
+    if(!staffId)return 60;
+    const score=Number(staffRoleRatingForStaff(gs,staffId,"race_engineer")?.score);
+    return Number.isFinite(score)?score:60;
+  }catch{return 60;}
+}
 
 const SPEEDS=[1,2,4,8,16,32];
 const FRAME_BUDGET_MS=10;
@@ -120,7 +133,15 @@ function SetupDrawer({car,record,year,drivers,onSetup,onClose}){
       <Chip onClick={onClose}>✕</Chip>
     </div>
     {!inGarage?<div className="mb-1.5 rounded bg-amber-400/10 px-2 py-1 text-[9px] text-amber-200">Locked while the car is out. Changes are made in the garage.</div>:null}
-    <ActionButton disabled={!inGarage} onClick={()=>onSetup(car.carId,{...record.proposal})}>Use engineer's proposal</ActionButton>
+    <ActionButton disabled={!inGarage} onClick={()=>onSetup(car.carId,{...record.proposal})}
+      title={record?.runs?.length?"The engineer's setup from the driver's feedback on the last run":"The engineer's starting setup for this circuit"}>
+      {record?.runs?.length?"Apply driver feedback":"Use engineer's proposal"}
+    </ActionButton>
+    {record?.runs?.length?<div className="mt-1 text-[9px] leading-snug text-slate-400">
+      {record.runs.at(-1).feedback.length
+        ?record.runs.at(-1).feedback.map((text)=>`“${text}”`).join(" ")
+        :"“The car feels good.” Nothing the driver can feel to change."}
+    </div>:null}
     <div className="mt-2">
       {controls.map((id)=>{
         const control=SETUP_CONTROLS[id];
@@ -228,12 +249,13 @@ export default function LivePracticeSession({onActive=null}){
       const rating=(gs?.driverRatings||[]).find((row)=>String(row?.driver_id??row?.id)===String(car.driverId))||{};
       next[car.carId]=recordPracticeRun(record,{
         state,car,programmeId:runProgrammeRef.current[car.carId]||"setup",timedLaps:laps,
-        bestLapMs:car.bestLapMs,technicalFeedback:finite(rating?.technical_feedback,60),seed:sessionKey,
+        bestLapMs:car.bestLapMs,technicalFeedback:finite(rating?.technical_feedback,60),
+        engineerSkill:raceEngineerSkill(gs,car.driverId),seed:sessionKey,
       });
       changed=true;
     }
     if(changed){recordsRef.current=next;setRecords(next);}
-  },[gs?.driverRatings,sessionKey]);
+  },[gs,sessionKey]);
 
   const publish=useCallback((force=false)=>{
     const now=performance.now();
