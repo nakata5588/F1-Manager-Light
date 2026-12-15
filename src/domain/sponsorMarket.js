@@ -8,6 +8,7 @@
 import { preferLiveRows } from "./liveContracts.js";
 import { sponsorAnnualValue, sponsorIsActiveInYear } from "./teamEconomy.js";
 import { financeEraDefaults } from "./seasonRules.js";
+import { teamReputation } from "./teamReputation.js";
 
 const text=(value)=>String(value??"");
 const unwrap=(value)=>(value&&typeof value==="object"&&"result" in value)?value.result:value;
@@ -59,10 +60,17 @@ export function sponsorEraScale(gs,year){
   return clamp(median/REFERENCE_BUDGET_1980,table*0.4,table*2.5);
 }
 
+// No team starts from nothing: even a brand-new entry has a few small
+// partners willing to talk (the entry tier of the generated market).
+export const COMMERCIAL_SCORE_FLOOR=15;
+
 /**
- * Commercial Score (0–100): what the market thinks of the team. Prestige
- * from the team's profile, championship position, board reputation and
- * results this season.
+ * Commercial Score (0–100): what the market thinks of the team.
+ * - reputation: the team's history (titles, wins, podiums, recent form and
+ *   years in F1, from teamReputation), the main part;
+ * - prestige from the board's expectation for the team;
+ * - championship position this season (before the first race, reputation);
+ * - board reputation and results this season.
  */
 export function teamCommercialProfile(gs,teamId,{boardReputation=null}={}){
   const standings=rows(gs?.standings?.teams).slice().sort((a,b)=>num(b?.points,0)-num(a?.points,0));
@@ -72,7 +80,9 @@ export function teamCommercialProfile(gs,teamId,{boardReputation=null}={}){
 
   let wins=0;
   let podiums=0;
+  let races=0;
   for(const event of rows(gs?.results).filter((row)=>Number(row?.year)===Number(gs?.activeYear))){
+    races+=1;
     for(const row of rows(event?.classification)){
       if(text(row?.team_id)!==text(teamId))continue;
       const p=Number(row?.position);
@@ -92,17 +102,39 @@ export function teamCommercialProfile(gs,teamId,{boardReputation=null}={}){
   else if(/points|midfield|top/.test(expectation))prestige=0.48;
   else if(/surviv|backmarker|debut/.test(expectation))prestige=0.32;
 
-  const standingScore=position
+  let reputation=0.45;
+  try{
+    const value=Number(teamReputation(gs,teamId));
+    if(Number.isFinite(value))reputation=clamp(value/100,0,1);
+  }catch{}
+
+  const standingScore=position&&races>0
     ?Math.max(0.2,1-(position-1)/Math.max(1,totalTeams-1))
-    :0.45;
+    :reputation;
   const boardRep=clamp(num(boardReputation,0.5),0,1);
   const resultsScore=Math.min(1,0.35+wins*0.18+podiums*0.06);
   const score=clamp(
-    prestige*0.40+standingScore*0.25+boardRep*0.20+resultsScore*0.15,
-    0,
+    reputation*0.45+prestige*0.15+standingScore*0.20+boardRep*0.10+resultsScore*0.10,
+    COMMERCIAL_SCORE_FLOOR/100,
     1
   );
-  return {score,position,totalTeams,wins,podiums,boardRep};
+  return {score,position,totalTeams,wins,podiums,boardRep,reputation,prestige};
+}
+
+/**
+ * The team's Commercial Score now (0–100). The player's score moves race by
+ * race (sponsor satisfaction, see GPEngine); before it has a value, or for
+ * any other team, it comes from the commercial profile. Never below the floor.
+ */
+export function currentCommercialScore(gs,teamId){
+  const playerTeamId=text(gs?.team?.team_id??gs?.team?.id??"");
+  const stored=gs?.commercialScore;
+  const hasStored=stored!==null&&stored!==undefined&&stored!==""&&Number.isFinite(Number(stored));
+  if(hasStored&&text(teamId)===playerTeamId){
+    return Math.max(COMMERCIAL_SCORE_FLOOR,Math.min(100,Math.round(Number(stored))));
+  }
+  const profile=teamCommercialProfile(gs,teamId,{boardReputation:gs?.board?.reputation});
+  return Math.round(profile.score*100);
 }
 
 const OBJECTIVE_THRESHOLDS=Object.freeze({
