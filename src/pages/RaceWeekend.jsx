@@ -5,14 +5,13 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useGame } from "../state/GameStore.js";
 import { raceForecastForTeam, teamRaceForecast } from "../engine/WeekendWeatherEngine.js";
-import { RACE_PLAYBACK_SPEEDS, racePlaybackCanRun, racePlaybackDelayForRemainingRatio, racePlaybackDelayMs, racePlaybackRemainingRatioAfterElapsed, raceReferenceSectorMs } from "../domain/racePlayback.js";
 import { RACE_VIEW_PLAYBACK_SPEEDS, canonicalRaceViewElapsedMs, createCanonicalRaceViewFrameClock } from "../race2/runtime/RaceViewPlayback.js";
 import { batchCanonicalRaceAttentionEvents, canonicalRaceFlagNotice, presentCanonicalRaceEvent } from "../race2/presentation/RaceEventPresenter.js";
 import { raceWeekendCanonicalView, raceWeekendUsesCanonicalRuntime } from "../race2/gateway/RaceWeekendRuntimeGateway.js";
 import { driverFormSnapshot } from "../domain/driverForm.js";
 import { raceWeekendCanFinalizeLiveRace, raceWindowForWeekend } from "../domain/raceWeekendResume.js";
 import { Pause, Play } from "lucide-react";
-import { STEPS, collectionRows, phaseIndex, driverObject, forecastRaceWindows, liveEventText, raceEventLabel, batchRaceEvents, controlNotice } from "./raceWeekend/format.jsx";
+import { STEPS, collectionRows, phaseIndex, driverObject, forecastRaceWindows, raceEventLabel } from "./raceWeekend/format.jsx";
 import OverviewPanel from "./raceWeekend/OverviewPanel.jsx";
 import PracticeLivePanel from "./raceWeekend/PracticeLivePanel.jsx";
 import PracticeSummaryPanel from "./raceWeekend/PracticeSummaryPanel.jsx";
@@ -38,9 +37,6 @@ export default function RaceWeekend(){
   const runQualifying=useGame((s)=>s.completeRaceWeekendQualifying);
   const runRace=useGame((s)=>s.completeRaceWeekendRace);
   const startLiveRace=useGame((s)=>s.startRaceWeekendLiveRace);
-  const advanceLiveRace=useGame((s)=>s.advanceRaceWeekendLiveRace);
-  const advanceLiveRaceSector=useGame((s)=>s.advanceRaceWeekendLiveRaceSector);
-  const advanceLivePitClock=useGame((s)=>s.advanceRaceWeekendLivePitClock);
   const advanceCanonicalRaceElapsed=useGame((s)=>s.advanceRaceWeekendElapsed);
   const invalidateCanonicalPlaybackAdvance=useGame((s)=>s.invalidateRaceWeekendPlaybackAdvance);
   const autosimCanonicalRace=useGame((s)=>s.autosimRaceWeekendRace);
@@ -49,8 +45,6 @@ export default function RaceWeekend(){
   const setRedFlagTyre=useGame((s)=>s.setRaceWeekendRedFlagTyre);
   const repairRedFlagDamage=useGame((s)=>s.repairRaceWeekendRedFlagDamage);
   const setRedFlagStrategy=useGame((s)=>s.setRaceWeekendRedFlagStrategy);
-  const fastForwardLiveRaceRestart=useGame((s)=>s.fastForwardRaceWeekendLiveRaceRestart);
-  const restartLiveRace=useGame((s)=>s.restartRaceWeekendLiveRace);
   const continueWeekend=useGame((s)=>s.continueRaceWeekendSession);
   const advance=useGame((s)=>s.advanceOneDayUntilBreak);
   const pushToast=useGame((s)=>s.pushToast);
@@ -70,9 +64,6 @@ export default function RaceWeekend(){
   const [raceAutoPaused,setRaceAutoPaused]=useState(false);
   const lastAutoPopupKey=useRef(null);
   const lastCanonicalPopupSequence=useRef(null);
-  const racePlaybackRemainingRatioRef=useRef(1);
-  const racePlaybackTimerStateRef=useRef(null);
-  const racePlaybackActivatedRef=useRef(false);
   const canonicalRaceFrameClockRef=useRef(null);
   if(!canonicalRaceFrameClockRef.current)canonicalRaceFrameClockRef.current=createCanonicalRaceViewFrameClock();
 
@@ -101,7 +92,7 @@ export default function RaceWeekend(){
   const playerTeamId=String(gs?.team?.team_id??gs?.team?.id??"");
   const playerEntrants=collectionRows(weekend?.entrants).filter((row)=>String(row?.team_id??"")===playerTeamId&&row?.driver_id);
   const playerDriverIds=playerEntrants.map((row)=>String(row?.driver_id||"")).filter(Boolean);
-  const playbackSpeeds=usesCanonicalRaceRuntime?RACE_VIEW_PLAYBACK_SPEEDS:RACE_PLAYBACK_SPEEDS;
+  const playbackSpeeds=RACE_VIEW_PLAYBACK_SPEEDS;
   const selectedPlayerEntry=playerEntrants.find((row)=>String(row?.driver_id||"")===String(selectedLiveDriverId||""))||null;
   const practiceResults=collectionRows(weekend?.practice?.results);
   const playerPracticeResults=practiceResults.filter((row)=>String(row?.team_id??"")===playerTeamId);
@@ -114,11 +105,9 @@ export default function RaceWeekend(){
     ||null;
   const dnqRows=classification.filter((row)=>["DNQ","DNPQ"].includes(String(row?.status||"")));
   const raceStrategy=weekend?.race_strategy||null;
-  const liveRace=weekend?.live_race||null;
   const canonicalRaceView=usesCanonicalRaceRuntime?raceWeekendCanonicalView(gs):null;
-  const raceViewModel=canonicalRaceView||liveRace;
+  const raceViewModel=canonicalRaceView;
   const canFinalizeLiveRace=raceWeekendCanFinalizeLiveRace(weekend);
-  const hasActivePitStop=Object.values(raceViewModel?.pit_states||{}).some((state)=>state?.active);
   const canonicalRedFlagLifecycle=usesCanonicalRaceRuntime
     ?raceViewModel?.race_control_state?.redFlagLifecycle||null
     :null;
@@ -126,37 +115,20 @@ export default function RaceWeekend(){
   const canonicalRestartGridRows=collectionRows(canonicalRedFlagLifecycle?.restart_grid)
     .slice()
     .sort((a,b)=>Number(a?.restart_position??999)-Number(b?.restart_position??999));
-  const redFlagLifecycle=usesCanonicalRaceRuntime?null:liveRace?.red_flag_lifecycle||null;
-  const restartMonitor=redFlagLifecycle?.restart_monitor||null;
-  const restartGridRows=collectionRows(redFlagLifecycle?.restart_grid)
-    .slice()
-    .sort((a,b)=>Number(a?.restart_position??999)-Number(b?.restart_position??999));
   const liveRows=collectionRows(raceViewModel?.classification);
-  const playbackSectorMs=raceReferenceSectorMs(liveRows,raceViewModel?.current_sector,{
-    fallbackLapMs:raceStrategy?.track_snapshot?.reference_lap_ms||90000,
-  });
-  const trackState=raceViewModel?.track_state||null;
-  const timingSummary=raceViewModel?.timing_summary||null;
   const allRaceEvents=useMemo(()=>collectionRows(raceViewModel?.events).slice().reverse().map((event)=>{
-    if(usesCanonicalRaceRuntime){
-      const presented=presentCanonicalRaceEvent(event,{
-        drivers,
-        tyres:gs?.tyres||gs?.dbTyres||[],
-      });
-      return {
-        ...event,
-        display_text:presented.text,
-        display_label:presented.label,
-        display_icon_key:presented.iconKey,
-        display_priority:presented.priority,
-      };
-    }
+    const presented=presentCanonicalRaceEvent(event,{
+      drivers,
+      tyres:gs?.tyres||gs?.dbTyres||[],
+    });
     return {
       ...event,
-      display_text:liveEventText(event,drivers,gs?.tyres||gs?.dbTyres||[]),
+      display_text:presented.text,
+      display_label:presented.label,
+      display_icon_key:presented.iconKey,
+      display_priority:presented.priority,
     };
-  }),[raceViewModel?.events,usesCanonicalRaceRuntime,drivers,gs?.tyres,gs?.dbTyres]);
-  const raceViewEvents=useMemo(()=>allRaceEvents.slice(0,40),[allRaceEvents]);
+  }),[raceViewModel?.events,drivers,gs?.tyres,gs?.dbTyres]);
   const raceFeedGroups=useMemo(()=>{
     const byLap=new Map();
     for(const event of allRaceEvents){
@@ -194,8 +166,6 @@ export default function RaceWeekend(){
       sector_3_ms:s3.length?Math.min(...s3):null,
     };
   },[liveRows]);
-  const raceControlPlan=raceStrategy?.race_control_plan||null;
-  const raceControlRules=raceControlPlan?.rules||null;
   const weekendWeather=weekend?.weekend_weather||null;
   const weatherObserved=new Set(weekendWeather?.observed_sessions||[]);
   const weatherSessionRows=collectionRows(weekend?.sessions).filter((session)=>weekendWeather?.sessions?.[String(session?.id||"")]);
@@ -216,9 +186,7 @@ export default function RaceWeekend(){
     ?selectedRaceEvent.payload
     :{};
   const qualifyingCutoff=Number(weekend?.qualifying_rule_snapshot?.max_starters??weekend?.qualifying?.cutoff_position);
-  const activeControlNotice=usesCanonicalRaceRuntime
-    ?canonicalRaceFlagNotice(raceViewModel)
-    :controlNotice(raceControlPlan,raceViewModel,drivers);
+  const activeControlNotice=canonicalRaceFlagNotice(raceViewModel);
   const liveTeamForecast=teamRaceForecast(gs,{
     currentLap:raceViewModel?.current_lap||0,
     currentWeather:raceViewModel?.last_weather||null,
@@ -262,30 +230,6 @@ export default function RaceWeekend(){
       )||"";
     });
   },[Boolean(raceViewModel),liveRows.length,playerDriverIds.join("|")]);
-  useEffect(()=>{
-    if(
-      usesCanonicalRaceRuntime||
-      !liveRace||
-      weekend?.phase!=="race"||
-      !racePlaying||
-      !hasActivePitStop||
-      String(liveRace?.status||"")!=="running"
-    )return undefined;
-    const tickMs=250;
-    const timer=window.setInterval(()=>{
-      advanceLivePitClock(Math.max(1,Math.round(tickMs*racePlaybackSpeed)));
-    },tickMs);
-    return ()=>window.clearInterval(timer);
-  },[
-    racePlaying,
-    racePlaybackSpeed,
-    weekend?.phase,
-    liveRace?.status,
-    hasActivePitStop,
-    advanceLivePitClock,
-    usesCanonicalRaceRuntime,
-  ]);
-
   useEffect(()=>{
     const frameClock=canonicalRaceFrameClockRef.current;
     if(!usesCanonicalRaceRuntime||weekend?.phase!=="race"||!racePlaying||busy){
@@ -340,80 +284,6 @@ export default function RaceWeekend(){
     busy,
     advanceCanonicalRaceElapsed,
   ]);
-
-  useEffect(()=>{
-    // A new authoritative sector target starts a fresh visual/playback clock.
-    racePlaybackRemainingRatioRef.current=1;
-    racePlaybackTimerStateRef.current=null;
-  },[liveRace?.current_lap,liveRace?.current_sector]);
-
-  useEffect(()=>{
-    if(usesCanonicalRaceRuntime)return undefined;
-    if(!liveRace||weekend?.phase!=="race"||!racePlaybackCanRun(liveRace)){
-      if(racePlaying)setRacePlaying(false);
-      return undefined;
-    }
-    if(!racePlaying||busy)return undefined;
-
-    const fullDelay=racePlaybackDelayMs(racePlaybackSpeed,playbackSectorMs);
-    const ratioAtStart=Math.max(0,Math.min(1,Number(racePlaybackRemainingRatioRef.current)||0));
-    const remainingDelay=racePlaybackDelayForRemainingRatio(
-      racePlaybackSpeed,
-      playbackSectorMs,
-      ratioAtStart
-    );
-    const timerState={
-      startedAt:performance.now(),
-      fullDelay,
-      ratioAtStart,
-      fired:false,
-    };
-    racePlaybackTimerStateRef.current=timerState;
-
-    const timer=window.setTimeout(()=>{
-      timerState.fired=true;
-      racePlaybackRemainingRatioRef.current=1;
-      if(racePlaybackTimerStateRef.current===timerState)racePlaybackTimerStateRef.current=null;
-      perform(()=>advanceLiveRaceSector(1));
-    },remainingDelay);
-
-    return ()=>{
-      window.clearTimeout(timer);
-      if(!timerState.fired){
-        const elapsed=Math.max(0,performance.now()-timerState.startedAt);
-        racePlaybackRemainingRatioRef.current=racePlaybackRemainingRatioAfterElapsed(
-          timerState.ratioAtStart,
-          elapsed,
-          timerState.fullDelay
-        );
-      }
-      if(racePlaybackTimerStateRef.current===timerState)racePlaybackTimerStateRef.current=null;
-    };
-  },[
-    racePlaying,
-    racePlaybackSpeed,
-    busy,
-    weekend?.phase,
-    liveRace?.status,
-    liveRace?.current_lap,
-    liveRace?.current_sector,
-    liveRace?.total_laps,
-    playbackSectorMs,
-    usesCanonicalRaceRuntime,
-  ]);
-  useEffect(()=>{
-    if(usesCanonicalRaceRuntime||!liveRace)return;
-    const currentLap=Number(liveRace?.current_lap)||0;
-    const important=batchRaceEvents(liveRace?.events||[],playerTeamId,currentLap,playerDriverIds);
-    if(!important)return;
-    const key=String(important?.event_key||[important?.type,important?.lap,important?.sector,important?.driver_id,important?.message].join(":"));
-    if(!key||lastAutoPopupKey.current===key)return;
-    lastAutoPopupKey.current=key;
-    // High-speed playback should stay visually continuous. Important events
-    // remain in the Race Feed and can still be opened manually.
-    if(Number(racePlaybackSpeed)>=8)return;
-    openRaceEvent(important,{auto:true});
-  },[usesCanonicalRaceRuntime,liveRace?.events?.length,liveRace?.current_lap,liveRace?.current_sector,playerTeamId,playerDriverIds.join("|"),racePlaybackSpeed]);
 
   useEffect(()=>{
     if(!usesCanonicalRaceRuntime){
@@ -610,22 +480,8 @@ export default function RaceWeekend(){
       setRacePlaying(false);
       return;
     }
-    const firstActivation=!racePlaybackActivatedRef.current;
-    racePlaybackActivatedRef.current=true;
     setRaceAutoPaused(false);
     setRacePlaying(true);
-    // A freshly mounted Race View has no recoverable presentation-only
-    // fractional sector. Advance immediately so Play always produces motion.
-    // Normal Pause/Resume in the same view preserves the remaining clock.
-    if(
-      !usesCanonicalRaceRuntime&&(
-        firstActivation||
-        (Number(liveRace?.current_lap||0)<=0&&Number(liveRace?.current_sector||0)<=0)
-      )
-    ){
-      racePlaybackRemainingRatioRef.current=1;
-      perform(()=>advanceLiveRaceSector(1));
-    }
   };
   const changeRacePlaybackSpeed=(speed)=>{
     if(
@@ -698,24 +554,16 @@ export default function RaceWeekend(){
           </div>
           {racePlaying?<span className="hidden items-center gap-1 rounded bg-emerald-500/[0.08] px-1.5 py-1 text-[8px] font-bold uppercase tracking-[0.12em] text-emerald-300 lg:inline-flex"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300"/>Live Motion</span>:null}
           {!racePlaying&&raceAutoPaused?<span className="hidden items-center gap-1 rounded border border-amber-400/20 bg-amber-500/[0.08] px-1.5 py-1 text-[8px] font-bold uppercase tracking-[0.12em] text-amber-300 lg:inline-flex"><Pause className="h-3 w-3"/>Auto-paused</span>:null}
-          {!usesCanonicalRaceRuntime?<>
-
-          <div className="mx-0.5 h-5 w-px bg-white/10"/>
-          <button disabled={busy} className="rounded-md border border-sky-400/20 bg-sky-400/[0.06] px-2 py-1.5 text-[9px] font-semibold text-sky-200 hover:bg-sky-400/[0.12] disabled:opacity-50" onClick={()=>{setRacePlaying(false);perform(()=>advanceLiveRaceSector(1));}}>Step</button>
-          <button disabled={busy} className="rounded-md border border-white/12 bg-white/[0.04] px-2 py-1.5 text-[9px] font-semibold hover:bg-white/[0.08] disabled:opacity-50" onClick={()=>{setRacePlaying(false);perform(()=>advanceLiveRace(1));}}>+1 Lap</button>
-          <button disabled={busy} className="rounded-md bg-slate-100 px-2 py-1.5 text-[9px] font-semibold text-slate-950 hover:bg-white disabled:opacity-50" onClick={()=>{setRacePlaying(false);perform(()=>advanceLiveRace(Number(liveRace.total_laps)||1));}}>Finish</button>
-          </>:<>
-            <span className="rounded border border-cyan-400/20 bg-cyan-400/[0.06] px-2 py-1 text-[8px] font-bold uppercase tracking-[0.12em] text-cyan-200">RW2 continuous</span>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={simulateCanonicalRaceToFinish}
-              className="rounded-md bg-slate-100 px-2.5 py-1.5 text-[9px] font-bold text-slate-950 hover:bg-white disabled:opacity-50"
-              title="Run the same canonical race simulation to the finish without animation"
-            >
-              {busy?"Simulating…":"Simulate to finish"}
-            </button>
-          </>}
+          <span className="rounded border border-cyan-400/20 bg-cyan-400/[0.06] px-2 py-1 text-[8px] font-bold uppercase tracking-[0.12em] text-cyan-200">RW2 continuous</span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={simulateCanonicalRaceToFinish}
+            className="rounded-md bg-slate-100 px-2.5 py-1.5 text-[9px] font-bold text-slate-950 hover:bg-white disabled:opacity-50"
+            title="Run the same canonical race simulation to the finish without animation"
+          >
+            {busy?"Simulating…":"Simulate to finish"}
+          </button>
         </div>:canFinalizeLiveRace?<div className="flex shrink-0 items-center gap-2">
           <span className="hidden rounded border border-emerald-400/20 bg-emerald-500/[0.08] px-2 py-1 text-[9px] font-bold uppercase tracking-[0.12em] text-emerald-300 md:inline-flex">Race finished</span>
           <button
@@ -741,7 +589,7 @@ export default function RaceWeekend(){
         <RaceStrategyPanel {...{activeWindow,classification,constructorStandingById,driverStandingById,drivers,gs,lastObservedWeather,playerEntrants,playerTeamId,practiceTrackInputs,previousGpWinners,qualifyingOverperformers,raceStrategy,setRaceStrategy,strategyForecastWindows,strategyFormLeaders,strategyRaceForecast,strategyTeamForecast,teams}}/>
 
 
-        <RaceLivePanel {...{activeControlNotice,activeWindow,busy,cancelLiveCommand,canonicalRaceView,canonicalRedFlagLifecycle,canonicalRestartGridRows,canonicalRestartMonitor,drivers,fastForwardLiveRaceRestart,finalizeLiveRace,gs,liveRace,liveRows,liveTeamForecast,openRaceEvent,perform,playbackSectorMs,playerEntrants,playerTeamId,practiceTrackInputs,racePlaybackSpeed,racePlaying,raceStrategy,raceViewEvents,raceViewModel,redFlagLifecycle,repairRedFlagDamage,restartGridRows,restartLiveRace,restartMonitor,selectedLiveDriverId,selectedPlayerEntry,setLiveCommand,setRedFlagStrategy,setRedFlagTyre,setSelectedLiveDriverId,teams,timingSummary,trackState,usesCanonicalRaceRuntime,weekend}}/>
+        <RaceLivePanel {...{activeControlNotice,activeWindow,busy,cancelLiveCommand,canonicalRaceView,canonicalRedFlagLifecycle,canonicalRestartGridRows,canonicalRestartMonitor,drivers,gs,liveRows,liveTeamForecast,playerEntrants,playerTeamId,perform,racePlaybackSpeed,racePlaying,raceStrategy,raceViewModel,repairRedFlagDamage,selectedLiveDriverId,selectedPlayerEntry,setLiveCommand,setRedFlagStrategy,setRedFlagTyre,setSelectedLiveDriverId,teams,weekend}}/>
         <RaceFeedPanel {...{activeWindow,allRaceEvents,drivers,gs,liveRows,openRaceEvent,raceFeedGroups,raceViewModel,teams,weekend}}/>
         <RaceTimingPanel {...{activeWindow,drivers,gs,liveBestSectors,liveRows,liveTimingMode,playerTeamId,raceViewModel,selectedLiveDriverId,setLiveTimingMode,setSelectedLiveDriverId,teams,weekend}}/>
         <RaceGridPanel {...{activeWindow,busy,continueRaceWeekend,dnqRows,driverStandingById,drivers,gs,perform,playerTeamId,raceStrategy,raceViewModel,startLiveRace,startingGridRows,teams,weekend}}/>
