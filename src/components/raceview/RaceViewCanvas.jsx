@@ -8,6 +8,7 @@ import { resolveTrackLayout, trackIntelligenceProfile } from "../../domain/track
 import { pitBoxMixForPhase, pitLaneMixForPhase, pitLaneProgressForPhase } from "../../domain/racePitModel.js";
 import { buildTrackWorld, pitPoseAtS, worldPoseAtProgress } from "../../raceview/trackWorld.js";
 import { TrackTileRenderer } from "../../raceview/tileRenderer.js";
+import { fitOutline, fitView, rotatedExtents, screenDeltaToWorld, screenToWorld, worldToScreen } from "../../raceview/cameraFit.js";
 import { carSprite } from "../../raceview/carSprites.js";
 import { carKey, createCarMotion } from "../../raceview/carMotion.js";
 import { trackSceneryForPackage } from "../../data/trackScenery.js";
@@ -212,6 +213,7 @@ export function CanvasTrackViewport({
   const [cameraMode,setCameraMode]=useState(cameraRef.current.mode);
   const screenCarsRef=useRef([]);
   const dragRef=useRef(null);
+  const fitCacheRef=useRef({});
 
   const garageByTeam=useMemo(()=>new Map((world?.pit?.garages||[]).map((garage)=>[String(garage.teamId),garage])),[world]);
   const staticsRef=useRef(new Map());
@@ -266,15 +268,18 @@ export function CanvasTrackViewport({
   };
 
   // Fit the track into the part of the canvas not covered by HUD panels.
+  // The layout keeps its shape (one uniform scale); when the circuit is much
+  // taller than the screen is wide, the whole picture is turned instead so it
+  // fills the frame.
   const fitCamera=(W,H)=>{
-    const b=world.trackBounds;
     const inset=sceneRef.current.insets;
-    const l=Math.min(W*.4,finite(inset.left,0)),r=Math.min(W*.4,finite(inset.right,0));
-    const t=Math.min(H*.4,finite(inset.top,0)),bt=Math.min(H*.4,finite(inset.bottom,0));
-    const aw=Math.max(80,W-l-r),ah=Math.max(80,H-t-bt);
-    const ppm=Math.min(aw/(b.maxX-b.minX),ah/(b.maxY-b.minY))*.96;
-    const sx=l+aw/2,sy=t+ah/2;
-    return {cx:(b.minX+b.maxX)/2-(sx-W/2)/ppm,cy:(b.minY+b.maxY)/2-(sy-H/2)/ppm,ppm};
+    const key=`${Math.round(W)}x${Math.round(H)}:${inset.left}:${inset.right}:${inset.top}:${inset.bottom}`;
+    const cache=fitCacheRef.current;
+    if(cache.world===world&&cache.key===key)return cache.view;
+    if(!world.fitOutline)world.fitOutline=fitOutline(world);
+    const view=fitView(world.fitOutline,W,H,inset);
+    fitCacheRef.current={world,key,view};
+    return view;
   };
 
   useEffect(()=>{
@@ -305,6 +310,9 @@ export function CanvasTrackViewport({
       const fit=fitCamera(W,H);
       const minPpm=fit.ppm*.8;
       if(!cam.initialised){cam.cx=fit.cx;cam.cy=fit.cy;cam.initialised=true;}
+      // Every camera mode shares the fitted orientation, so zooming in or
+      // following a car never spins the map.
+      cam.rot=fit.rot;
 
       // Positions for this frame.
       const samples=motionRef.current.sample(now);
@@ -421,14 +429,14 @@ export function CanvasTrackViewport({
         cam.followPpm=cam.followPpm==null
           ?zoomTarget
           :cam.followPpm*Math.pow(zoomTarget/cam.followPpm,1-Math.exp(-dtS/.6));
-        view={cx:cam.cx,cy:cam.cy,ppm:cam.followPpm};
+        view={cx:cam.cx,cy:cam.cy,ppm:cam.followPpm,rot:cam.rot};
       }else if(cam.mode==="battle"||cam.mode==="auto"){
         // Nothing to show yet: hold the fitted view.
         cam.followReady=false;cam.followPpm=null;
         view={...fit};
       }else{
         cam.ppm=clamp(cam.ppm,minPpm,MAX_PPM);
-        view={cx:cam.cx,cy:cam.cy,ppm:cam.ppm};
+        view={cx:cam.cx,cy:cam.cy,ppm:cam.ppm,rot:cam.rot};
       }
       if(cam.mode==="fit"||cam.mode==="free"||(cam.mode==="follow"&&!selectedPose)){cam.followReady=false;cam.followPpm=null;}
       if(view===fit||cam.mode==="fit"){cam.cx=view.cx;cam.cy=view.cy;}
@@ -437,8 +445,8 @@ export function CanvasTrackViewport({
       scene.renderer.draw(ctx,view,W,H);
 
       const ppm=view.ppm;
-      const ox=view.cx-W/2/ppm,oy=view.cy-H/2/ppm;
-      const toScreen=(x,y)=>[(x-ox)*ppm,(y-oy)*ppm];
+      const rot=finite(view.rot,0);
+      const toScreen=(x,y)=>worldToScreen(view,W,H,x,y);
       const w=scene.world;
 
       // Local yellow: tint the affected sector(s).
@@ -473,7 +481,7 @@ export function CanvasTrackViewport({
           const pose=worldPoseAtProgress(w,wrap01(startOffset/Math.max(1,scene.trackLengthM)),lane);
           const [x,y]=toScreen(pose.x,pose.y);
           if(x<-40||y<-40||x>W+40||y>H+40)continue;
-          ctx.save();ctx.translate(x,y);ctx.rotate(pose.heading);ctx.scale(ppm,ppm);
+          ctx.save();ctx.translate(x,y);ctx.rotate(pose.heading+rot);ctx.scale(ppm,ppm);
           ctx.lineWidth=.22;
           ctx.beginPath();
           ctx.moveTo(2.7,-1.4);ctx.lineTo(2.7,1.4);ctx.moveTo(2.7,-1.4);ctx.lineTo(.6,-1.4);ctx.moveTo(2.7,1.4);ctx.lineTo(.6,1.4);
@@ -517,7 +525,7 @@ export function CanvasTrackViewport({
           ctx.lineWidth=2;ctx.strokeStyle="rgba(255,255,255,.9)";ctx.stroke();
         }
         ctx.save();
-        ctx.translate(x,y);ctx.rotate(pose.heading);
+        ctx.translate(x,y);ctx.rotate(pose.heading+rot);
         ctx.drawImage(sprite.canvas,-sprite.lengthM*ppm/2,-sprite.widthM*ppm/2,sprite.lengthM*ppm,sprite.widthM*ppm);
         ctx.restore();
         if(ppm>=3&&(selected||shotIds.has(String(row?.driver_id||""))||scene.labelMode==="all"||(scene.labelMode!=="none"&&mine))){
@@ -539,10 +547,13 @@ export function CanvasTrackViewport({
         const mapOffset=finite(scene.minimap.offset,12);
         const mx=scene.minimap.corner==="top-right"?W-mw-12:12;
         const my=scene.minimap.corner==="top-right"?mapOffset:H-mh-mapOffset;
-        const b=w.trackBounds;
-        const s=Math.min((mw-16)/(b.maxX-b.minX),(mh-16)/(b.maxY-b.minY));
-        const mox=mx+(mw-(b.maxX-b.minX)*s)/2,moy=my+(mh-(b.maxY-b.minY)*s)/2;
-        const m=(px,py)=>[mox+(px-b.minX)*s,moy+(py-b.minY)*s];
+        // Same orientation as the main view.
+        if(!w.fitOutline)w.fitOutline=fitOutline(w);
+        const b=rotatedExtents(w.fitOutline,rot);
+        const s=Math.min((mw-16)/(b.maxU-b.minU),(mh-16)/(b.maxV-b.minV));
+        const mox=mx+(mw-(b.maxU-b.minU)*s)/2,moy=my+(mh-(b.maxV-b.minV)*s)/2;
+        const rc=Math.cos(rot),rs=Math.sin(rot);
+        const m=(px,py)=>[mox+(rc*px-rs*py-b.minU)*s,moy+(rs*px+rc*py-b.minV)*s];
         ctx.save();
         ctx.fillStyle="rgba(8,12,18,.55)";ctx.fillRect(mx,my,mw,mh);
         ctx.strokeStyle="rgba(235,235,230,.85)";ctx.lineWidth=3;ctx.lineJoin="round";
@@ -550,8 +561,13 @@ export function CanvasTrackViewport({
         w.samples.forEach((p,k)=>{if(k%4)return;const [qx,qy]=m(p.x,p.y);if(k===0)ctx.moveTo(qx,qy);else ctx.lineTo(qx,qy);});
         ctx.closePath();ctx.stroke();
         // Camera footprint.
-        const [vx0,vy0]=m(ox,oy),[vx1,vy1]=m(ox+W/ppm,oy+H/ppm);
-        ctx.strokeStyle="rgba(103,232,249,.7)";ctx.lineWidth=1;ctx.strokeRect(vx0,vy0,vx1-vx0,vy1-vy0);
+        ctx.strokeStyle="rgba(103,232,249,.7)";ctx.lineWidth=1;
+        ctx.beginPath();
+        [[0,0],[W,0],[W,H],[0,H]].forEach(([sx,sy],index)=>{
+          const [qx,qy]=m(...screenToWorld(view,W,H,sx,sy));
+          if(index)ctx.lineTo(qx,qy);else ctx.moveTo(qx,qy);
+        });
+        ctx.closePath();ctx.stroke();
         for(const {id,row,pose} of poses){
           const info=staticsRef.current.get(id);
           const [qx,qy]=m(pose.x,pose.y);
@@ -584,7 +600,8 @@ export function CanvasTrackViewport({
           const ahead=worldPoseAtProgress(w,wrap01((selectedSample.absoluteDistanceM+d)/Math.max(1,scene.trackLengthM)),0);
           centres.push({x:ahead.x+finite(cam.ax,0),y:ahead.y+finite(cam.ay,0)});
         }
-        scene.renderer.warm(centres,{ppm,W,H,budgetMs:3});
+        const rc=Math.abs(Math.cos(rot)),rs=Math.abs(Math.sin(rot));
+        scene.renderer.warm(centres,{ppm,W:W*rc+H*rs,H:W*rs+H*rc,budgetMs:3});
       }
 
       const perf=perfRef.current;
@@ -630,9 +647,10 @@ export function CanvasTrackViewport({
         // Zoom around the cursor.
         const rect=node.getBoundingClientRect();
         const sx=event.clientX-rect.left,sy=event.clientY-rect.top;
-        const wx=last.cx+(sx-last.W/2)/last.ppm,wy=last.cy+(sy-last.H/2)/last.ppm;
+        const [wx,wy]=screenToWorld(last,last.W,last.H,sx,sy);
         const next=clamp(cam.ppm*factor,.05,MAX_PPM);
-        cam.cx=wx-(sx-last.W/2)/next;cam.cy=wy-(sy-last.H/2)/next;cam.ppm=next;
+        const [dx,dy]=screenDeltaToWorld({ppm:next,rot:last.rot},sx-last.W/2,sy-last.H/2);
+        cam.cx=wx-dx;cam.cy=wy-dy;cam.ppm=next;
       }else{
         cam.ppm=clamp(cam.ppm*factor,.05,MAX_PPM);
         cam.zoomBias=clamp(finite(cam.zoomBias,1)*factor,.4,3);
@@ -647,7 +665,8 @@ export function CanvasTrackViewport({
       const cam=cameraRef.current,last=cam.lastView;
       if(!last)return;
       if(!drag.moved){drag.moved=true;cam.mode="free";cam.cx=last.cx;cam.cy=last.cy;cam.ppm=last.ppm;setCameraMode("free");}
-      cam.cx-=dx/cam.ppm;cam.cy-=dy/cam.ppm;
+      const [wdx,wdy]=screenDeltaToWorld({ppm:cam.ppm,rot:cam.rot},dx,dy);
+      cam.cx-=wdx;cam.cy-=wdy;
       drag.x=event.clientX;drag.y=event.clientY;
     };
     const onUp=(event)=>{
