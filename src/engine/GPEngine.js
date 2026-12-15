@@ -1,5 +1,6 @@
 // src/engine/GPEngine.js
 import { seasonFinancialRules } from "../domain/seasonRules.js";
+import { COMMERCIAL_SCORE_FLOOR, currentCommercialScore } from "../domain/sponsorMarket.js";
 import { driverCondition } from "../domain/driverRating.js";
 import { applyDriverMentalState, raceMentalStateChange } from "../domain/driverMentalState.js";
 import { combinedQualifyingPerformance, combinedRacePerformance } from "../domain/driverPerformance.js";
@@ -623,22 +624,12 @@ function updateSponsorRelationships(next) {
     ? activeForTeam.reduce((sum, sp) => sum + Number(pick(sp, ["satisfaction"], 70) || 70), 0) / activeForTeam.length
     : 50;
 
-  const brand = (next?.teamBrands || []).find((row) =>
-    String(pick(row, ["team_id","team","constructor"], "")) === String(teamId)
-  );
-  const expectation = String(pick(brand || {}, ["board_expectation"], "")).toLowerCase();
-  const baseCommercial =
-    /championship|title/.test(expectation) ? 72 :
-    /race_wins|win/.test(expectation) ? 64 :
-    /podium/.test(expectation) ? 58 :
-    /points|midfield/.test(expectation) ? 50 : 42;
-
-  const oldCommercial = Number.isFinite(Number(next?.commercialScore))
-    ? Number(next.commercialScore)
-    : baseCommercial;
+  // Starting point: the stored score, or (first race of a career) the
+  // commercial profile from the team's history.
+  const oldCommercial = currentCommercialScore(next, teamId);
   const breakPenalty = sponsorMessages.length * 8;
   const trend = relationshipCount ? relationshipDeltaTotal / relationshipCount : 0;
-  next.commercialScore = Math.max(0, Math.min(100,
+  next.commercialScore = Math.max(COMMERCIAL_SCORE_FLOOR, Math.min(100,
     Math.round(oldCommercial * 0.72 + avgSatisfaction * 0.28 + trend * 0.35 - breakPenalty)
   ));
   next.sponsorsContracts = updated;
