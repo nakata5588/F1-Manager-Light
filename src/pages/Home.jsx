@@ -15,6 +15,8 @@ import { upcomingManagementEvents, daysBetweenISO } from "../domain/managementEv
 import { currentBoardState } from "../domain/boardState.js";
 import { currentCarPerformanceRanking } from "../domain/carPerformance.js";
 import { normalizeNextSeasonCarProgramme } from "../domain/nextSeasonCar.js";
+import FirstStepsCard from "../components/home/FirstStepsCard.jsx";
+import { inboxNeedsAction } from "../domain/inboxCategories.js";
 
 const firstArray=(...candidates)=>candidates.find(Array.isArray)||[];
 const num=(value,fallback=0)=>Number.isFinite(Number(value))?Number(value):fallback;
@@ -148,8 +150,7 @@ export default function Home(){
       /high|urgent|critical/i.test(String(message?.priority??""))
     ).slice(0,5);
     const pendingDecisions=inbox.filter((message)=>
-      message?.action_required===true||
-      message?.requires_response===true||
+      inboxNeedsAction(message,gameState.currentDateISO)||
       ["pending","awaiting_response","action_required"].includes(String(message?.status??"").toLowerCase())
     ).length;
 
@@ -226,6 +227,7 @@ export default function Home(){
     :data.teamStandings.slice(0,7);
 
   return <div className="-mx-3 -my-4 md:-mx-5 md:-my-5 min-h-[calc(100vh-4rem)] bg-[#090b10] px-4 pb-4 pt-2 md:px-6 md:pb-6 md:pt-3 text-slate-100">
+    <FirstStepsCard/>
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
       <Panel title="Team overview" className="xl:col-span-4" action={<SmallLink to="/Board">Board ›</SmallLink>}>
         <div className="p-5">

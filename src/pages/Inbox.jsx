@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useGame } from "@/state/GameStore";
 import { useEventStore } from "@/state/EventStore";
+import { INBOX_GROUPS, inboxGroup, inboxNeedsAction, inboxPriority } from "@/domain/inboxCategories.js";
 
 const TYPE_STYLES = {
   GP: "bg-cyan-700 text-white",
@@ -18,9 +19,10 @@ const TYPE_STYLES = {
   SCOUTING: "bg-lime-700 text-white",
   HQ: "bg-slate-700 text-white",
   ACADEMY: "bg-teal-700 text-white",
+  REGULATIONS: "bg-sky-700 text-white",
   OTHER: "bg-zinc-700 text-white",
 };
-const CATEGORIES = ["ALL", "GP", "BOARD", "FINANCE", "DEV", "STAFF", "CONTRACT", "MEDICAL", "PR", "SCOUTING", "HQ", "ACADEMY", "OTHER"];
+const CATEGORIES = ["ALL", "GP", "BOARD", "FINANCE", "DEV", "STAFF", "CONTRACT", "MEDICAL", "PR", "SCOUTING", "HQ", "ACADEMY", "REGULATIONS", "OTHER"];
 
 const asDate = (value) => {
   if (!value) return new Date(NaN);
@@ -32,7 +34,7 @@ const asDate = (value) => {
   return new Date(value);
 };
 
-function normalizeInbox(gameStateLike, fallbackList) {
+function normalizeInbox(gameStateLike, fallbackList, todayISO = "") {
   let raw = Array.isArray(gameStateLike?.inbox) ? gameStateLike.inbox : null;
   if (!raw && Array.isArray(gameStateLike?.events)) raw = gameStateLike.events;
   if (!raw && Array.isArray(gameStateLike?.agenda)) raw = gameStateLike.agenda;
@@ -55,7 +57,9 @@ function normalizeInbox(gameStateLike, fallbackList) {
       unread: m.unread ?? m.is_unread ?? (m.read === false),
       sender: m.sender ?? m.from ?? m.author ?? m.department ?? sourceLabel(type),
       senderRole: m.sender_role ?? m.role ?? m.department ?? "",
-      priority: String(m.priority ?? (m.action_required || m.requires_response ? "high" : "normal")).toLowerCase(),
+      group: inboxGroup(m),
+      priority: inboxPriority(m),
+      needsAction: inboxNeedsAction(m, todayISO),
       actionRequired: Boolean(m.action_required ?? m.actionRequired ?? m.requires_response ?? m.requiresReply),
       actions: Array.isArray(m.actions)
         ? m.actions.filter((a) => a?.route).map((a, index) => ({
@@ -116,7 +120,7 @@ export default function Inbox() {
   const markAllNewsRead = useEventStore((s) => s.markAllNewsRead);
   const [fallback, setFallback] = useState(null);
   const [query, setQuery] = useState("");
-  const [cat, setCat] = useState("ALL");
+  const [tab, setTab] = useState("all");
   const [onlyUnread, setOnlyUnread] = useState(false);
   const [activeId, setActiveId] = useState(null);
 
@@ -149,19 +153,30 @@ export default function Inbox() {
   }, [gameState?.inbox, eventNews]);
 
   const items = useMemo(
-    () => normalizeInbox({ inbox: combinedInbox }, fallback),
-    [combinedInbox, fallback]
+    () => normalizeInbox({ inbox: combinedInbox }, fallback, gameState?.currentDateISO),
+    [combinedInbox, fallback, gameState?.currentDateISO]
   );
 
   const filtered = useMemo(() => items.filter((m) => {
     if (onlyUnread && !m.unread) return false;
-    if (cat !== "ALL" && m.type !== cat) return false;
+    if (tab === "action" && !m.needsAction) return false;
+    if (tab !== "all" && tab !== "action" && m.group !== tab) return false;
     if (query) {
       const q = query.toLowerCase();
       if (!`${m.title} ${m.body} ${m.sender}`.toLowerCase().includes(q)) return false;
     }
     return true;
-  }), [items, onlyUnread, cat, query]);
+  }), [items, onlyUnread, tab, query]);
+
+  const tabs = useMemo(() => {
+    const count = (predicate) => items.filter(predicate).length;
+    return [
+      { id: "all", label: "All", unread: count((m) => m.unread) },
+      { id: "action", label: "Needs action", unread: count((m) => m.needsAction), alert: true },
+      ...INBOX_GROUPS.map((group) => ({ id: group.id, label: group.label, unread: count((m) => m.group === group.id && m.unread) })),
+    ];
+  }, [items]);
+  const actionCount = tabs.find((t) => t.id === "action")?.unread || 0;
 
   useEffect(() => {
     if (!filtered.length) {
@@ -216,13 +231,40 @@ export default function Inbox() {
         <Button variant="outline" onClick={markAllRead} disabled={!unreadCount}>Mark all as read</Button>
       </div>
 
+      <div className="flex flex-wrap gap-1 rounded-xl border border-white/10 bg-[#12141c] p-1">
+        {tabs.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setTab(item.id)}
+            className={[
+              "rounded-lg px-3 py-1.5 text-sm transition-colors",
+              tab === item.id ? "bg-slate-100 text-slate-950" : "text-slate-300 hover:bg-white/10",
+            ].join(" ")}
+          >
+            {item.label}
+            {item.unread ? (
+              <span className={[
+                "ml-1.5 rounded px-1.5 text-[10px] font-bold",
+                item.alert ? "bg-rose-600 text-white" : (tab === item.id ? "bg-slate-300 text-slate-900" : "bg-white/10 text-slate-200"),
+              ].join(" ")}>{item.unread}</span>
+            ) : null}
+          </button>
+        ))}
+      </div>
+
+      {actionCount && tab !== "action" ? (
+        <button
+          type="button"
+          onClick={() => setTab("action")}
+          className="w-full rounded-xl border border-rose-400/30 bg-rose-500/10 px-4 py-2 text-left text-sm text-rose-100 hover:bg-rose-500/15"
+        >
+          {actionCount} decision{actionCount === 1 ? "" : "s"} waiting for you: replies, deadlines and finished work. Open them ›
+        </button>
+      ) : null}
+
       <div className="rounded-xl border border-white/10 bg-[#12141c] shadow-lg p-3">
         <div className="flex flex-col lg:flex-row lg:items-center gap-2">
-          <select value={cat} onChange={(e) => setCat(e.target.value)} className="border border-white/10 bg-[#191c26] text-slate-100 rounded-md px-3 py-2 text-sm">
-            {CATEGORIES.map((category) => (
-              <option key={category} value={category}>{category === "ALL" ? "All departments" : category}</option>
-            ))}
-          </select>
           <input
             type="search"
             placeholder="Search inbox…"
@@ -234,7 +276,7 @@ export default function Inbox() {
             <input type="checkbox" checked={onlyUnread} onChange={(e) => setOnlyUnread(e.target.checked)} />
             Unread only
           </label>
-          <Button variant="outline" onClick={() => { setCat("ALL"); setOnlyUnread(false); setQuery(""); }}>
+          <Button variant="outline" onClick={() => { setTab("all"); setOnlyUnread(false); setQuery(""); }}>
             Clear filters
           </Button>
         </div>
@@ -264,11 +306,11 @@ export default function Inbox() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <div className="font-semibold truncate">{message.sender}</div>
-                        {message.priority === "high" || message.actionRequired
+                        {message.needsAction
                           ? <span className="text-[9px] uppercase tracking-wide text-rose-500">Action</span>
                           : null}
                       </div>
-                      <div className={`text-sm truncate ${selected ? "text-slate-700" : "text-slate-200"}`}>{message.title}</div>
+                      <div className={`text-sm truncate ${selected ? "text-slate-700" : message.priority === "low" ? "text-slate-400" : "text-slate-200"}`}>{message.title}</div>
                       <div className={`text-xs mt-1 ${selected ? "text-slate-500" : "text-slate-500"}`}>{dateLabel(message.dateObj)}</div>
                     </div>
                   </div>
@@ -299,14 +341,15 @@ export default function Inbox() {
                   <span className={`rounded px-2 py-1 text-[10px] uppercase tracking-wider ${TYPE_STYLES[active.type] || TYPE_STYLES.OTHER}`}>
                     {active.type}
                   </span>
-                  {active.actionRequired ? <span className="rounded bg-rose-950 text-rose-200 px-2 py-1 text-[10px] uppercase tracking-wider">Response required</span> : null}
+                  {active.needsAction ? <span className="rounded bg-rose-950 text-rose-200 px-2 py-1 text-[10px] uppercase tracking-wider">Needs action</span> : null}
                   {active.deadline ? <span className="text-xs text-amber-300">Deadline {String(active.deadline).slice(0, 10)}</span> : null}
                 </div>
 
                 {(() => {
-                  const events=Array.isArray(active.market_events)&&active.market_events.length
-                    ?active.market_events
-                    :(active.market_event?[active.market_event]:[]);
+                  const meta=active.meta||{};
+                  const events=Array.isArray(meta.market_events)&&meta.market_events.length
+                    ?meta.market_events
+                    :(meta.market_event?[meta.market_event]:[]);
                   if(events.length){
                     return <div className="max-w-4xl space-y-2 text-[15px] leading-7 text-slate-200">
                       {events.map((event,index)=>{
