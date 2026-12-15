@@ -9,6 +9,7 @@
 
 import { isDriverContract } from "./contractRoles.js";
 import { contractActiveForYear, preferLiveRows } from "./liveContracts.js";
+import { seasonFinancialRules } from "./seasonRules.js";
 
 const text=(value)=>String(value??"");
 const unwrap=(value)=>(value&&typeof value==="object"&&"result" in value)?value.result:value;
@@ -158,35 +159,15 @@ export function sponsorObjectiveMet(sp,metrics){
 
 // ----------------------------------------------------------- prize money --
 
-// Constructors' prize fund by era, paid once at the end of the season. The
-// winner gets the top share and every place after it gets a little less, down
-// to the last team. financial_rules can override it with
-// constructors_prize_top / constructors_prize_last.
-const ERA_PRIZE_FUND=Object.freeze([
-  {to:1969,top:400_000,last:50_000},
-  {to:1978,top:1_500_000,last:150_000},
-  {to:1985,top:2_500_000,last:250_000},
-  {to:1995,top:6_000_000,last:800_000},
-  {to:2009,top:30_000_000,last:6_000_000},
-  {to:Infinity,top:90_000_000,last:25_000_000},
-]);
-
+// Prize money rules (per point, win bonus, constructors' prize fund) come
+// from seasonRules.js: financial_rules data over the era defaults.
 export function financialRuleFor(gs,year){
-  const source=rows(gs?.financialRules).length?gs.financialRules:rows(gs?.dbFinancialRules);
-  const y=Number(year);
-  return source.find((row)=>{
-    const from=num(row?.year_from??row?.year,-Infinity);
-    const to=num(row?.year_to??row?.year,Infinity);
-    return y>=from&&y<=to;
-  })||null;
+  return seasonFinancialRules(gs,year);
 }
 
 export function constructorsPrizeFund(gs,year){
-  const rule=financialRuleFor(gs,year);
-  const era=ERA_PRIZE_FUND.find((row)=>Number(year)<=row.to)||ERA_PRIZE_FUND[ERA_PRIZE_FUND.length-1];
-  const top=num(rule?.constructors_prize_top,era.top);
-  const last=Math.min(top,num(rule?.constructors_prize_last,era.last));
-  return {top,last};
+  const rule=seasonFinancialRules(gs,year);
+  return {top:rule.prize_fund_top,last:rule.prize_fund_last};
 }
 
 /** Prize for a constructors' position: geometric steps from the top share to the last. */
