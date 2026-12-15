@@ -45,6 +45,7 @@ import { activeLowerSeriesTeamsForYear } from "@/domain/lowerSeriesTeams";
 import { materializeMissingStartingRatings } from "@/domain/driverStartingRating";
 import { currentWorldCadence, stampWorldCadence } from "@/domain/worldCadence";
 import { refreshBoardAssessment } from "@/domain/boardState";
+import { applyRegulationPreview, seasonReviewBlocksRollover } from "@/domain/seasonReview";
 import { refreshCarPerformanceSnapshot } from "@/domain/carPerformance";
 import { nextRacePlaybackEpoch, racePlaybackAdvanceAllowed } from "@/race2/runtime/RacePlaybackGate.js";
 import { createManualSaveWriter, isSaveQuotaError } from "./manualSavePersistence.js";
@@ -495,6 +496,9 @@ async function applyDailyWorldSystems(initialState){
       reason:cadence.postGrandPrix?"post_grand_prix":cadence.firstOfMonth?"month_start":"initial",
     });
   }
+  // Halfway through the season the Sporting Director previews next year's
+  // rules (once per season), so there is time to plan the next car.
+  if(updated?.team)updated=applyRegulationPreview(updated);
 
   const managerActive=Boolean(updated?.manager&&playerManagerIsActiveTeamPrincipal(updated));
   const managerReviewDue=Boolean(
@@ -808,14 +812,15 @@ export const useGame = create((set, get) => ({
       // with historical future assignments/outcomes from the Global Database.
       // Build the full next state before committing it so rollover is atomic.
       const nextState=processPlayerTechnicalLifecycle(rolloverSeasonPure(st,nextYear));
-      set({gameState:nextState});
+      const committed={...nextState,_seasonReviewConfirmedFor:Number(st.activeYear)||null};
+      set({gameState:committed});
       get().pushToast?.({
         title: `Season ${nextYear} started`,
         description: "Career world rolled forward; structural calendar loaded.",
         type: "success",
         ttl: 3000,
       });
-      return {ok:true,gameState:nextState};
+      return {ok:true,gameState:committed};
     } catch (error) {
       console.error("[SeasonRollover] failed; current career state preserved:",error);
       get().pushToast?.({
@@ -833,6 +838,11 @@ export const useGame = create((set, get) => ({
     const s = get().gameState;
     const baseISO = clampISO(s.currentDateISO || firstDayISO(s.activeYear || 1980));
     const newISO  = addDaysISO(baseISO, 1);
+    if (seasonReviewBlocksRollover(s, newISO)) {
+      // The new season starts only from the season review.
+      set({ gameState: { ...s, showSeasonSummary: true } });
+      return;
+    }
     const nextCalendarYear = Number(String(newISO).slice(0, 4));
     let updated = { ...s, currentDateISO: newISO };
     if (Number.isInteger(nextCalendarYear) && nextCalendarYear > Number(s.activeYear || 0)) {
@@ -2403,6 +2413,18 @@ export const useGame = create((set, get) => ({
 
     const baseISO=clampISO(s.currentDateISO||firstDayISO(s.activeYear||1980));
     const newISO=addDaysISO(baseISO,1);
+    if(seasonReviewBlocksRollover(s,newISO)){
+      // The calendar year ends here until the player confirms the next season
+      // from the season review (objectives, finances, pending decisions).
+      set({gameState:{...s,showSeasonSummary:true}});
+      return {
+        oldDate:baseISO,
+        newDate:baseISO,
+        roundChanged:false,
+        round:s.currentRound??0,
+        breakReason:"season_review",
+      };
+    }
     const startingRound=Number(s.currentRound??0);
     s=await autosimUnemployedRaceForDay({...s,currentDateISO:newISO});
     const round=s.currentRound??0;
