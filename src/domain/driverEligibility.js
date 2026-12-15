@@ -1,6 +1,7 @@
 // src/domain/driverEligibility.js
 // Career-time driver eligibility. Historical debut dates describe what happened
 // in reality; once a career begins they must not hard-lock an alternate future.
+import { seasonContractRules } from "./seasonRules.js";
 import { openingStateNegotiationBlockReason } from "./driverOpeningState.js";
 
 const num=(value,fallback=NaN)=>{
@@ -20,17 +21,8 @@ export function driverAgeForYear(driver,year){
 }
 
 export function minimumF1ContractAge(gs,year=gs?.activeYear){
-  // Data-driven hook for later eras. No dedicated field exists in the current
-  // DB yet, so 18 is the conservative default.
-  const rows=Array.isArray(gs?.dbContractRules)?gs.dbContractRules:[];
-  const y=Number(year);
-  const rule=rows.find((row)=>{
-    const from=num(row?.year_from,-Infinity);
-    const to=num(row?.year_to,Infinity);
-    return y>=from&&y<=to;
-  });
-  const explicit=num(rule?.min_driver_age,NaN);
-  return Number.isFinite(explicit)?explicit:18;
+  // Contract rules of the season (seasonRules.js); 18 unless the data sets it.
+  return seasonContractRules(gs,year).min_driver_age;
 }
 
 export function f1HireEligibility(gs,driver,year=gs?.activeYear){

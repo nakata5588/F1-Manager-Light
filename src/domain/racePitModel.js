@@ -5,6 +5,8 @@
 // service/damage modules decide what work is performed; track/renderers decide
 // how pit geometry is displayed.
 
+import { pitRefuelServiceSecondsForYear } from "./seasonRules.js";
+
 const finite=(value,fallback=0)=>{
   const parsed=Number(value);
   return Number.isFinite(parsed)?parsed:fallback;
@@ -36,10 +38,8 @@ export function pitLaneLossMultiplierForRaceControl(controlType){
   return 1;
 }
 
-export function pitRefuelServiceSecondsForYear(yearInput){
-  const year=finite(yearInput,1980);
-  return year<=1983?9:6;
-}
+// Refuelling service time by era lives in seasonRules.js.
+export { pitRefuelServiceSecondsForYear };
 
 export function pitPhaseDurationsMs(stop={}){
   const baseLaneMs=Math.max(0,Math.round(finite(stop?.pit_lane_loss_s,0)*1000));
