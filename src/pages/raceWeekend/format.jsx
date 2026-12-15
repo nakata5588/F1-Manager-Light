@@ -3,11 +3,8 @@
 // Weekend page and its panels.
 import React from "react";
 import { RACE_PACE_MODES } from "../../engine/RaceStrategyEngine.js";
-import { raceEventRequiresPause } from "../../domain/racePlayback.js";
 import { DriverPortrait, TeamLogo } from "../../components/entity/EntityVisuals.jsx";
 import { Activity, Car, Cloud, CloudLightning, CloudRain, CloudSun, CircleDot, Droplets, Flag, Gauge, Sun, Wind, Wrench } from "lucide-react";
-
-export const LegacyTrack2DView=React.lazy(()=>import("../../components/race/Track2DView.jsx"));
 
 export const STEPS=[
   ["practice","Practice"],
@@ -449,91 +446,6 @@ export function raceEventIcon(event,className="h-5 w-5"){
   if(event?.type==="weather")return <CloudRain {...common}/>;
   return <CircleDot {...common}/>;
 }
-export function popupWorthyRaceEvent(event,playerTeamId,playerDriverIds=[]){
-  return raceEventRequiresPause(event,{playerTeamId,playerDriverIds});
-}
-export function batchRaceEvents(events,playerTeamId,currentLap,playerDriverIds=[]){
-  const popupEvents=(events||[]).filter((event)=>popupWorthyRaceEvent(event,playerTeamId,playerDriverIds));
-  if(!popupEvents.length)return null;
-  const latestLap=Math.max(...popupEvents.map((event)=>Number(event?.lap)||0));
-  if(currentLap&&latestLap<Number(currentLap)-1)return null;
-  const sameLap=popupEvents.filter((event)=>Number(event?.lap||0)===latestLap);
-  if(sameLap.length===1)return sameLap[0];
-  const key=sameLap.map((event)=>String(event?.event_key||[
-    event?.type,event?.lap,event?.sector,event?.driver_id,event?.message,
-  ].join(":"))).join("|");
-  return {
-    type:"event_batch",
-    lap:latestLap,
-    sector:null,
-    events:sameLap,
-    event_key:`event_batch:${latestLap}:${key}`,
-  };
-}
-export function incidentNoticeText(incident,drivers){
-  if(!incident)return "Race control intervention";
-  const who=driverName(drivers,incident.driver_id);
-  const kind=String(incident.kind||incident.reason||"incident").toLowerCase();
-  if(kind==="mechanical"){
-    return `${who} — ${String(incident.reason||"mechanical").toLowerCase()} problem`;
-  }
-  const noun=kind.includes("collision")?"collision":kind.includes("accident")?"accident":"incident";
-  const adjective={
-    low:"minor",
-    medium:"significant",
-    high:"heavy",
-    critical:"serious",
-  }[String(incident.severity||"medium").toLowerCase()]||"significant";
-  return String(incident.severity||"").toLowerCase()==="critical"
-    ?`Serious ${noun} involving ${who}`
-    :`${who} — ${adjective} ${noun}`;
-}
-export function controlNotice(plan,liveRace,drivers){
-  const lap=Number(liveRace?.current_lap)||0;
-  const current=String(liveRace?.current_control||"GREEN");
-  if(current==="GREEN")return null;
-  const period=(plan?.periods||[]).find((row)=>lap>=Number(row?.from_lap)&&lap<=Number(row?.to_lap))
-    ||liveRace?.red_flag_period
-    ||null;
-  const incident=period
-    ?(plan?.incidents||[]).find((row)=>
-        (period?.driver_id&&String(row?.driver_id)===String(period.driver_id)&&Number(row?.lap)===Number(period?.from_lap))||
-        (!period?.driver_id&&Number(row?.lap)===Number(period?.from_lap)&&Number(row?.sector??1)===Number(period?.from_sector??1))
-      )||null
-    :null;
-  const label={
-    LOCAL_YELLOW:"YELLOW FLAG",
-    SAFETY_CAR:"SAFETY CAR",
-    VSC:"VIRTUAL SAFETY CAR",
-    RED_FLAG:"RED FLAG",
-  }[current]||current.replaceAll("_"," ");
-  let reason="Race control intervention";
-  if(period?.cause==="weather")reason="Extreme weather conditions";
-  else if(incident){
-    reason=incidentNoticeText(incident,drivers);
-  }else if(period?.cause==="incident")reason="Incident on track";
-  else if(period?.cause)reason=String(period.cause).replaceAll("_"," ");
-  return {label,reason,type:current,period};
-}
-export function raceFlagNotice(plan,liveRace,drivers){
-  if(String(liveRace?.status||"")==="finished"){
-    return {type:"CHEQUERED",label:"CHEQUERED FLAG",subtitle:"RACE FINISHED",reason:"Race distance complete"};
-  }
-  const current=String(liveRace?.current_control||"GREEN");
-  if(current==="GREEN"){
-    return {type:"GREEN",label:"GREEN FLAG",subtitle:"TRACK CLEAR",reason:"Racing conditions"};
-  }
-  const notice=controlNotice(plan,liveRace,drivers)||{type:current,label:current.replaceAll("_"," "),reason:"Race control intervention"};
-  const lap=Number(liveRace?.current_lap)||0;
-  const safetyCarInThisLap=notice.type==="SAFETY_CAR"&&Number(notice?.period?.to_lap)===lap;
-  const subtitle={
-    LOCAL_YELLOW:"CAUTION",
-    SAFETY_CAR:safetyCarInThisLap?"IN THIS LAP":"DEPLOYED",
-    VSC:"VIRTUAL SAFETY CAR",
-    RED_FLAG:"SESSION STOPPED",
-  }[notice.type]||"RACE CONTROL";
-  return {...notice,subtitle};
-}
 export function RaceFlagBanner({notice}){
   if(!notice)return null;
   const type=String(notice.type||"GREEN");
@@ -564,11 +476,6 @@ export function RaceFlagBanner({notice}){
       {notice.reason||"Race control"}
     </div>
   </div>;
-}
-export function controlNoticeTone(type){
-  if(type==="RED_FLAG")return "border-red-500/50 bg-red-950/80 text-red-100";
-  if(type==="SAFETY_CAR"||type==="VSC")return "border-amber-400/50 bg-amber-500/15 text-amber-100";
-  return "border-yellow-400/50 bg-yellow-500/15 text-yellow-100";
 }
 export function statusClass(status){
   const key=String(status||"").toUpperCase();
