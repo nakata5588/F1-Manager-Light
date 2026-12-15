@@ -6,6 +6,7 @@
 // source of truth and this engine will not overwrite it with historical outcomes.
 
 import { rngFor } from "../core/random.js";
+import { pitRefuelServiceSecondsForYear, seasonRaceRules } from "../domain/seasonRules.js";
 import { historicalTrackLapLengthKm } from "../domain/trackLayout.js";
 import { historicalGrandPrixLaps } from "../data/historicalGrandPrixLaps.js";
 import { combinedRacePerformance } from "../domain/driverPerformance.js";
@@ -64,101 +65,10 @@ export const PIT_PLANS=Object.freeze({
   one_stop:{id:"one_stop",label:"Planned one-stop"},
 });
 
-function eraRaceStrategyRules(yearInput){
-  const year=Number(yearInput)||1980;
-  if(year<=1981)return {
-    era_id:"classic_non_stop",
-    label:"Classic non-stop era",
-    refuelling_allowed:false,
-    refuelling_style:"prohibited",
-    mandatory_dry_compounds:1,
-    tyre_changes:"optional",
-    default_pit_plan:"no_stop",
-    undercut_strength:0.15,
-    notes:"Race tyre changes are legal but normally reactive. No modern mandatory compound rule is applied.",
-  };
-  if(year<=1983)return {
-    era_id:"early_refuelling",
-    label:"Early refuelling strategy era",
-    refuelling_allowed:true,
-    refuelling_style:"optional_experimental",
-    mandatory_dry_compounds:1,
-    tyre_changes:"strategic",
-    default_pit_plan:"adaptive",
-    undercut_strength:0.55,
-    notes:"Mid-race refuelling and deliberate tyre-stop strategies can be used.",
-  };
-  if(year<=1993)return {
-    era_id:"no_refuelling",
-    label:"Tyre strategy era",
-    refuelling_allowed:false,
-    refuelling_style:"prohibited",
-    mandatory_dry_compounds:1,
-    tyre_changes:"strategic",
-    default_pit_plan:"adaptive",
-    undercut_strength:0.70,
-    notes:"In-race refuelling is unavailable; tyre stops remain strategic.",
-  };
-  if(year<=2006)return {
-    // Confirmed for 2000: the driver retains one selected dry specification
-    // across qualifying and race. Other years are not assumed by this change.
-    dry_specification_locked:year===2000,
-    era_id:"refuelling",
-    label:"Refuelling era",
-    refuelling_allowed:true,
-    refuelling_style:"strategic_standard",
-    mandatory_dry_compounds:1,
-    tyre_changes:"strategic",
-    default_pit_plan:"adaptive",
-    undercut_strength:0.82,
-    notes:"Fuel load and tyre strategy interact; no modern two-dry-compound obligation is imposed.",
-  };
-  if(year<=2009)return {
-    era_id:"refuelling_two_compounds",
-    label:"Refuelling and two-compound era",
-    refuelling_allowed:true,
-    refuelling_style:"strategic_standard",
-    mandatory_dry_compounds:2,
-    tyre_changes:"strategic",
-    default_pit_plan:"one_stop",
-    undercut_strength:0.90,
-    notes:"Dry races require two dry specifications and in-race refuelling is available.",
-  };
-  return {
-    era_id:"modern_no_refuelling",
-    label:"Modern no-refuelling era",
-    refuelling_allowed:false,
-    refuelling_style:"prohibited",
-    mandatory_dry_compounds:2,
-    tyre_changes:"strategic",
-    default_pit_plan:"one_stop",
-    undercut_strength:1,
-    notes:"Dry races require two dry specifications; in-race refuelling is unavailable.",
-  };
-}
-
-// The season's `rules` table may set refuelling explicitly. A non-null value
-// overrides the era default; null (most seasons today) keeps the era rule.
+// Era rules (refuelling, tyre obligations, default pit plan) and the season
+// data override live in seasonRules.js.
 export function raceStrategyRulesForYear(yearInput,gs=null){
-  const era=eraRaceStrategyRules(yearInput);
-  const year=Number(yearInput)||1980;
-  const rows=Array.isArray(gs?.rules)&&gs.rules.length?gs.rules:(Array.isArray(gs?.dbRules)?gs.dbRules:[]);
-  const row=rows.find((r)=>{
-    const from=Number(r?.year_from??r?.year??NaN);
-    const to=Number(r?.year_to??r?.year??NaN);
-    return Number.isFinite(from)&&year>=from&&year<=(Number.isFinite(to)?to:from);
-  });
-  const raw=row?.refueling_allowed??row?.refuelling_allowed;
-  if(raw==null||raw==="")return era;
-  const allowed=raw===true||raw===1||/^(1|true|yes|sim)$/i.test(String(raw));
-  if(allowed===Boolean(era.refuelling_allowed))return era;
-  return {
-    ...era,
-    refuelling_allowed:allowed,
-    refuelling_style:allowed?"optional":"prohibited",
-    default_pit_plan:allowed?(era.default_pit_plan==="no_stop"?"one_stop":era.default_pit_plan):"no_stop",
-    rules_source:"season_rules",
-  };
+  return seasonRaceRules(gs,yearInput);
 }
 
 export function fuelStopTargetsForRace(rules={},fuelPlan="balanced",totalLaps=1){
@@ -1014,7 +924,7 @@ export function simulateManagedRace(gs,{gp={},grid=[],ratings=gs?.driverRatings|
       const plannedTyreChange=forcedPit
         ?forcedPit?.tyre_change!==false
         :Boolean(stopReason);
-      const fuelDelay=plannedRefuel?(Number(working?.activeYear)<=1983?9:6):0;
+      const fuelDelay=plannedRefuel?pitRefuelServiceSecondsForYear(working?.activeYear):0;
       const crewFactor=clamp(expectedService/6.8,0.82,1.20);
       const aiRepair=isAi&&!retiringThisLap&&lap>1&&remaining>1
         ?aiPitRepairDecision({
