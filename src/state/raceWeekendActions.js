@@ -87,74 +87,17 @@ export function createRaceWeekendActions(set, get) {
 
     startRaceWeekendLiveRace: async () => {
       const runtimeMod=await import("@/race2/gateway/RaceWeekendRuntimeGateway.js");
-      let gs=get().gameState;
-      let weekend=gs?.raceWeekendState;
+      const gs=get().gameState;
+      const weekend=gs?.raceWeekendState;
       if(!weekend)return null;
+      if(!runtimeMod.raceWeekendUsesCanonicalRuntime(gs))return null;
       const gp=gs?.calendar?.[Number(weekend.roundIndex)||0]||null;
-
-      if(runtimeMod.raceWeekendUsesCanonicalRuntime(gs)){
-        const next=runtimeMod.advanceRaceWeekendElapsed(gs,{gp,elapsedMs:0});
-        if(next!==gs){
-          set({gameState:next});
-          checkpointRaceWeekendState(next);
-        }
-        return runtimeMod.raceWeekendCanonicalView(next);
-      }
-
-      const mod=await import("@/engine/RaceWeekendEngine");
-      gs=get().gameState;
-      weekend=gs?.raceWeekendState;
-      if(!weekend)return null;
-      const next=mod.startLiveRace(gs,{gp});
+      const next=runtimeMod.advanceRaceWeekendElapsed(gs,{gp,elapsedMs:0});
       if(next!==gs){
         set({gameState:next});
         checkpointRaceWeekendState(next);
       }
-      return next?.raceWeekendState?.live_race||null;
-    },
-
-    advanceRaceWeekendLiveRace: async (laps=1) => {
-      const runtimeMod=await import("@/race2/gateway/RaceWeekendRuntimeGateway.js");
-      let gs=get().gameState;
-      let weekend=gs?.raceWeekendState;
-      if(!weekend)return null;
-      if(runtimeMod.raceWeekendUsesCanonicalRuntime(gs)){
-        return runtimeMod.raceWeekendCanonicalView(gs);
-      }
-
-      const gp=gs?.calendar?.[Number(weekend.roundIndex)||0]||null;
-      const mod=await import("@/engine/RaceWeekendEngine");
-      gs=get().gameState;
-      weekend=gs?.raceWeekendState;
-      if(!weekend)return null;
-      const next=mod.advanceLiveRaceSession(gs,{gp,laps});
-      if(next!==gs){
-        set({gameState:next});
-        checkpointRaceWeekendState(next);
-      }
-      return next?.raceWeekendState?.live_race||null;
-    },
-
-    advanceRaceWeekendLiveRaceSector: async (sectors=1) => {
-      const runtimeMod=await import("@/race2/gateway/RaceWeekendRuntimeGateway.js");
-      let gs=get().gameState;
-      let weekend=gs?.raceWeekendState;
-      if(!weekend)return null;
-      if(runtimeMod.raceWeekendUsesCanonicalRuntime(gs)){
-        return runtimeMod.raceWeekendCanonicalView(gs);
-      }
-
-      const gp=gs?.calendar?.[Number(weekend.roundIndex)||0]||null;
-      const mod=await import("@/engine/RaceWeekendEngine");
-      gs=get().gameState;
-      weekend=gs?.raceWeekendState;
-      if(!weekend)return null;
-      const next=mod.advanceLiveRaceSectorSession(gs,{gp,sectors});
-      if(next!==gs){
-        set({gameState:next});
-        checkpointRaceWeekendState(next);
-      }
-      return next?.raceWeekendState?.live_race||null;
+      return runtimeMod.raceWeekendCanonicalView(next);
     },
 
     invalidateRaceWeekendPlaybackAdvance: () => {
@@ -262,25 +205,9 @@ export function createRaceWeekendActions(set, get) {
       }
     },
 
-    advanceRaceWeekendLivePitClock: async (deltaMs=250) => {
-      const runtimeMod=await import("@/race2/gateway/RaceWeekendRuntimeGateway.js");
-      let gs=get().gameState;
-      if(runtimeMod.raceWeekendUsesCanonicalRuntime(gs)){
-        return runtimeMod.raceWeekendCanonicalView(gs);
-      }
-
-      const mod=await import("@/engine/RaceWeekendEngine");
-      // Re-read after the dynamic import so a simultaneous sector advance cannot
-      // be overwritten by a pit-clock tick that started from an older snapshot.
-      gs=get().gameState;
-      const next=mod.advanceLivePitClockSession(gs,{deltaMs});
-      if(next!==gs)set({gameState:next});
-      return next?.raceWeekendState?.live_race||null;
-    },
-
     setRaceWeekendLiveCommand: async (command) => {
       const runtimeMod=await import("@/race2/gateway/RaceWeekendRuntimeGateway.js");
-      let gs=get().gameState;
+      const gs=get().gameState;
       if(runtimeMod.raceWeekendUsesCanonicalRuntime(gs)){
         const weekend=gs?.raceWeekendState;
         const gp=gs?.calendar?.[Number(weekend?.roundIndex)||0]||null;
@@ -291,20 +218,12 @@ export function createRaceWeekendActions(set, get) {
         }
         return runtimeMod.raceWeekendCanonicalView(next);
       }
-
-      const mod=await import("@/engine/RaceWeekendEngine");
-      gs=get().gameState;
-      const next=mod.setLiveRaceCommand(gs,command||{});
-      if(next!==gs){
-        set({gameState:next});
-        checkpointRaceWeekendState(next);
-      }
-      return next?.raceWeekendState?.live_race||null;
+      return null;
     },
 
     cancelRaceWeekendLiveCommand: async (command={}) => {
       const runtimeMod=await import("@/race2/gateway/RaceWeekendRuntimeGateway.js");
-      let gs=get().gameState;
+      const gs=get().gameState;
       if(runtimeMod.raceWeekendUsesCanonicalRuntime(gs)){
         const weekend=gs?.raceWeekendState;
         const gp=gs?.calendar?.[Number(weekend?.roundIndex)||0]||null;
@@ -315,20 +234,12 @@ export function createRaceWeekendActions(set, get) {
         }
         return runtimeMod.raceWeekendCanonicalView(next);
       }
-
-      const mod=await import("@/engine/RaceWeekendEngine");
-      gs=get().gameState;
-      const next=mod.cancelLiveRaceOrder(gs,command);
-      if(next!==gs){
-        set({gameState:next});
-        checkpointRaceWeekendState(next);
-      }
-      return next?.raceWeekendState?.live_race||null;
+      return null;
     },
 
     setRaceWeekendRedFlagTyre: async (command={}) => {
       const runtimeMod=await import("@/race2/gateway/RaceWeekendRuntimeGateway.js");
-      let gs=get().gameState;
+      const gs=get().gameState;
       if(runtimeMod.raceWeekendUsesCanonicalRuntime(gs)){
         const weekend=gs?.raceWeekendState;
         const gp=gs?.calendar?.[Number(weekend?.roundIndex)||0]||null;
@@ -342,20 +253,12 @@ export function createRaceWeekendActions(set, get) {
         }
         return runtimeMod.raceWeekendCanonicalView(next);
       }
-
-      const mod=await import("@/engine/RaceWeekendEngine");
-      gs=get().gameState;
-      const next=mod.setRedFlagTyreWork(gs,command);
-      if(next!==gs){
-        set({gameState:next});
-        checkpointRaceWeekendState(next);
-      }
-      return next?.raceWeekendState?.live_race||null;
+      return null;
     },
 
     repairRaceWeekendRedFlagDamage: async (command={}) => {
       const runtimeMod=await import("@/race2/gateway/RaceWeekendRuntimeGateway.js");
-      let gs=get().gameState;
+      const gs=get().gameState;
       if(runtimeMod.raceWeekendUsesCanonicalRuntime(gs)){
         const weekend=gs?.raceWeekendState;
         const gp=gs?.calendar?.[Number(weekend?.roundIndex)||0]||null;
@@ -369,20 +272,12 @@ export function createRaceWeekendActions(set, get) {
         }
         return runtimeMod.raceWeekendCanonicalView(next);
       }
-
-      const mod=await import("@/engine/RaceWeekendEngine");
-      gs=get().gameState;
-      const next=mod.setRedFlagDamageRepair(gs,command);
-      if(next!==gs){
-        set({gameState:next});
-        checkpointRaceWeekendState(next);
-      }
-      return next?.raceWeekendState?.live_race||null;
+      return null;
     },
 
     setRaceWeekendRedFlagStrategy: async (command={}) => {
       const runtimeMod=await import("@/race2/gateway/RaceWeekendRuntimeGateway.js");
-      let gs=get().gameState;
+      const gs=get().gameState;
       if(runtimeMod.raceWeekendUsesCanonicalRuntime(gs)){
         const weekend=gs?.raceWeekendState;
         const gp=gs?.calendar?.[Number(weekend?.roundIndex)||0]||null;
@@ -396,60 +291,7 @@ export function createRaceWeekendActions(set, get) {
         }
         return runtimeMod.raceWeekendCanonicalView(next);
       }
-
-      const mod=await import("@/engine/RaceWeekendEngine");
-      gs=get().gameState;
-      const next=mod.setRedFlagRestartStrategy(gs,command);
-      if(next!==gs){
-        set({gameState:next});
-        checkpointRaceWeekendState(next);
-      }
-      return next?.raceWeekendState?.live_race||null;
-    },
-
-    assessRaceWeekendLiveRaceRestart: async () => {
-      const gs=get().gameState;
-      const mod=await import("@/engine/RaceWeekendEngine");
-      const next=mod.assessLiveRaceRestartSession(gs);
-      set({gameState:next});
-      checkpointRaceWeekendState(next);
-      return next?.raceWeekendState?.live_race||null;
-    },
-
-    fastForwardRaceWeekendLiveRaceRestart: async () => {
-      const gs=get().gameState;
-      const mod=await import("@/engine/RaceWeekendEngine");
-      const next=mod.fastForwardLiveRaceRestartSession(gs);
-      set({gameState:next});
-      checkpointRaceWeekendState(next);
-      return next?.raceWeekendState?.live_race||null;
-    },
-
-    prepareRaceWeekendLiveRaceRestart: async () => {
-      const gs=get().gameState;
-      const mod=await import("@/engine/RaceWeekendEngine");
-      const next=mod.prepareLiveRaceRestartSession(gs);
-      set({gameState:next});
-      checkpointRaceWeekendState(next);
-      return next?.raceWeekendState?.live_race||null;
-    },
-
-    resumeRaceWeekendLiveRace: async () => {
-      const gs=get().gameState;
-      const mod=await import("@/engine/RaceWeekendEngine");
-      const next=mod.resumeLiveRaceSession(gs);
-      set({gameState:next});
-      checkpointRaceWeekendState(next);
-      return next?.raceWeekendState?.live_race||null;
-    },
-
-    restartRaceWeekendLiveRace: async () => {
-      const gs=get().gameState;
-      const mod=await import("@/engine/RaceWeekendEngine");
-      const next=mod.restartLiveRaceFromRedFlagSession(gs);
-      set({gameState:next});
-      checkpointRaceWeekendState(next);
-      return next?.raceWeekendState?.live_race||null;
+      return null;
     },
 
     completeRaceWeekendRace: async () => {

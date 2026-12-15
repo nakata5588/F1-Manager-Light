@@ -5,8 +5,6 @@ import { runRaceWeekend, simulateQualifyingSession } from "./GPEngine.js";
 import { practiceProgramme, simulatePracticeSession } from "./PracticeSetupEngine.js";
 import { managedPracticeState, appendPracticeStint, canRunPracticeStint, markPracticeDamage, repairPracticeCar, advancePracticeClock, practiceDriversRequiringSimulation } from "./ManagedPracticeSession.js";
 import { createRaceStrategyState, refreshPlayerRaceStrategyFromForecast, setRaceStrategySelection as setRaceStrategySelectionState } from "./RaceStrategyEngine.js";
-import { advanceLivePitClock, advanceLiveRace, advanceLiveRaceSector, assessLiveRaceRestart, cancelLiveRaceCommand, createLiveRaceState, fastForwardLiveRaceRestart, finalizedLiveRaceRows, issueLiveRaceCommand, liveRaceReadyToFinalize, prepareLiveRaceRestart, restartLiveRaceFromRedFlag, resumeLiveRace } from "./LiveRaceEngine.js";
-import { applyRedFlagDamageRepair, applyRedFlagRestartStrategy, applyRedFlagTyreChange } from "./RedFlagWorkEngine.js";
 import { driverCondition } from "../domain/driverRating.js";
 import { appendDriverMentalStateLog, applyMentalStateDeltaToCondition } from "../domain/driverMentalState.js";
 import { createWeekendWeatherState, observeWeekendWeatherSession, weekendWeatherSession } from "./WeekendWeatherEngine.js";
@@ -375,62 +373,6 @@ export function setRaceStrategy(gs,{driverId,patch}={}){
   return setRaceStrategySelectionState(gs,{driverId,patch});
 }
 
-export function startLiveRace(gs,{gp}={}){
-  return createLiveRaceState(gs,{gp});
-}
-
-export function advanceLiveRaceSession(gs,{gp,laps=1}={}){
-  return advanceLiveRace(gs,{gp,laps});
-}
-
-export function advanceLiveRaceSectorSession(gs,{gp,sectors=1}={}){
-  return advanceLiveRaceSector(gs,{gp,sectors});
-}
-
-export function advanceLivePitClockSession(gs,{deltaMs=250}={}){
-  return advanceLivePitClock(gs,{deltaMs});
-}
-
-export function setLiveRaceCommand(gs,command={}){
-  return issueLiveRaceCommand(gs,command);
-}
-
-export function cancelLiveRaceOrder(gs,command={}){
-  return cancelLiveRaceCommand(gs,command);
-}
-
-export function setRedFlagTyreWork(gs,command={}){
-  return applyRedFlagTyreChange(gs,command);
-}
-
-export function setRedFlagDamageRepair(gs,command={}){
-  return applyRedFlagDamageRepair(gs,command);
-}
-
-export function setRedFlagRestartStrategy(gs,command={}){
-  return applyRedFlagRestartStrategy(gs,command);
-}
-
-export function assessLiveRaceRestartSession(gs){
-  return assessLiveRaceRestart(gs);
-}
-
-export function fastForwardLiveRaceRestartSession(gs){
-  return fastForwardLiveRaceRestart(gs);
-}
-
-export function prepareLiveRaceRestartSession(gs){
-  return prepareLiveRaceRestart(gs);
-}
-
-export function resumeLiveRaceSession(gs){
-  return resumeLiveRace(gs);
-}
-
-export function restartLiveRaceFromRedFlagSession(gs){
-  return restartLiveRaceFromRedFlag(gs);
-}
-
 export function completePracticeSession(gs,{gp}={}){
   const weekend=gs?.raceWeekendState;
   if(!weekend||weekend.phase!=="practice")return gs;
@@ -726,15 +668,14 @@ export async function completeRaceSession(gs,{gp}={}){
 
   const canonical=raceWeekendEngineVersion(weekend)===RACE_WEEKEND_ENGINES.RW2;
   const canonicalState=weekend?.canonical_race_runtime?.state||null;
-  if(canonical){
-    if(String(canonicalState?.status||"")!=="finished")return gs;
-  }else if(weekend.live_race&&!liveRaceReadyToFinalize(gs)){
-    return gs;
-  }
+  if(canonical&&String(canonicalState?.status||"")!=="finished")return gs;
 
+  // RW2 races are finalised from the canonical RaceState. A weekend that is
+  // not RW2 (only built directly in tests or tools; saves are moved to RW2 on
+  // load) is simulated whole by the GP engine.
   const raceRows=canonical
     ?projectCanonicalRaceStateToOfficialRows(gs,canonicalState)
-    :(weekend.live_race?finalizedLiveRaceRows(gs):null);
+    :null;
   const raceContextOverride=canonical
     ?canonicalRacePostRaceContext(gs,canonicalState)
     :null;
