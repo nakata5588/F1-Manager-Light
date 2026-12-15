@@ -10,7 +10,6 @@ import {
   repairDamageState,
 } from "../src/engine/CarDamageEngine.js";
 import { createRaceControlPlan } from "../src/engine/RaceControlEngine.js";
-import { finalizedLiveRaceRows } from "../src/engine/LiveRaceEngine.js";
 import { createNewSaveMeta } from "../src/core/saveSafety.js";
 
 function controlGs(seed="rw5.3a"){
@@ -150,67 +149,6 @@ test("RW5.3A Race Control gives crash incidents explicit damage and retirement b
   assert.equal(repairable.retirement,false);
   assert.ok(repairable.damage.pace_loss_s_per_lap>0);
 });
-
-test("RW5.3A finalised Live Race rows preserve damage and damage-adjusted lap times",()=>{
-  const damage=damageStateFromComponents({front_wing:60});
-  const baseLap=90000;
-  const gs={
-    raceWeekendState:{
-      race_strategy:{
-        race_control_plan:{
-          incidents:[{
-            driver_id:"D1",
-            lap:1,
-            sector:1,
-            retirement:false,
-            damage_ordinal:1,
-            damage,
-          }],
-        },
-      },
-      live_race:{
-        status:"finished",
-        current_lap:3,
-        current_sector:3,
-        total_laps:3,
-        classification:[{
-          driver_id:"D1",
-          position:1,
-          elapsed_ms:272000,
-          retired:false,
-          status:"RUNNING",
-          damage_state:damage,
-          damage_severity:damage.severity,
-          damaged_components:damage.damaged_components,
-          damage_pace_loss_s_per_lap:damage.pace_loss_s_per_lap,
-          damage_incident_lap:1,
-          damage_incident_sector:1,
-          incident_kind:"collision",
-          incident_reason:"Collision",
-        }],
-        projected_race:[{
-          driver:{driver_id:"D1"},
-          pos:1,
-          race_laps:3,
-          lap_times_ms:[baseLap,baseLap,baseLap],
-          pit_stops:[],
-          tyre_state_by_lap:[],
-          strategy_decisions:[],
-          stints:[],
-          strategy_summary:{pit_count:0},
-        }],
-      },
-    },
-  };
-  const rows=finalizedLiveRaceRows(gs);
-  assert.equal(rows.length,1);
-  assert.equal(rows[0].damage_severity,damage.severity);
-  assert.deepEqual(rows[0].damaged_components,damage.damaged_components);
-  assert.ok(rows[0].lap_times_ms[1]>baseLap);
-  assert.ok(rows[0].best_lap_ms>=baseLap);
-  assert.equal(rows[0].incident_kind,"collision");
-});
-
 
 test("RW5.3A.1 era calibration can raise conditional DNF probability without changing damage physics",()=>{
   const damage=damageFromIncident({

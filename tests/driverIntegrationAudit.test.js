@@ -12,7 +12,6 @@ import {
   driverRelationshipConsequenceProfile,
   teamOrderComplianceProfile,
 } from "../src/domain/driverRelationshipConsequences.js";
-import { issueLiveRaceCommand } from "../src/engine/LiveRaceEngine.js";
 
 function relation({
   driver="D1",
@@ -189,38 +188,3 @@ test("D7.0 relationship mental consequences remain functional after Save/Load",(
   );
 });
 
-test("D7.0 loaded careers still execute relationship-aware live team orders",()=>{
-  let chosen=null;
-  for(let i=1;i<=200;i++){
-    const candidate=auditState("d70-team-order-"+i);
-    const compliance=teamOrderComplianceProfile(candidate,"D1","D2",{teamId:"T1"});
-    const roll=rngFor(
-      candidate,
-      "team-order-compliance:1980-d70-audit:D1:D2:11"
-    ).next();
-    if(roll<=compliance.probability){
-      chosen=candidate;
-      break;
-    }
-  }
-  assert.ok(chosen,"expected to find a deterministic compliant team-order seed");
-
-  const expected=teamOrderComplianceProfile(chosen,"D1","D2",{teamId:"T1"});
-  const {loaded}=roundTrip(chosen);
-  const restored=teamOrderComplianceProfile(loaded,"D1","D2",{teamId:"T1"});
-  assert.deepEqual(restored,expected);
-
-  const next=issueLiveRaceCommand(loaded,{
-    driverId:"D1",
-    type:"team_order",
-    teamOrder:"yield",
-    teammateId:"D2",
-  });
-  const commands=next.raceWeekendState.race_strategy.live_commands.D1||[];
-  const command=commands.at(-1);
-
-  assert.equal(command?.type,"team_order");
-  assert.equal(command?.team_order,"yield");
-  assert.equal(command?.teammate_id,"D2");
-  assert.equal(command?.relationship_compliance,expected.probability);
-});

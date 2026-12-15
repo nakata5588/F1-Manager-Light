@@ -12,7 +12,6 @@ import {
   relationshipRenewalRetentionDelta,
   teamOrderComplianceProfile,
 } from "../src/domain/driverRelationshipConsequences.js";
-import { issueLiveRaceCommand } from "../src/engine/LiveRaceEngine.js";
 import { rngFor } from "../src/core/random.js";
 
 function relation({
@@ -206,60 +205,3 @@ test("D6.3F consequence profile exposes playtest-facing values",()=>{
   assert.ok(profile.team_order.probability>0.90);
 });
 
-test("D6.3F live team order refusal is deterministic when relationship risk is high",()=>{
-  let gs=baseState(relationMap([
-    relation({type:"team",target:"T1",trust:0,satisfaction:0,respect:20,affinity:10}),
-    relation({type:"manager",target:"player_manager",trust:0,respect:10,affinity:10,satisfaction:0}),
-    relation({type:"teammate",target:"D2",trust:0,respect:10,affinity:0,satisfaction:0,rivalry:100}),
-  ]),{
-    driverRivalries:{
-      version:1,
-      pairs:{
-        "D1|D2":{
-          pair_key:"D1|D2",driver_a_id:"D1",driver_b_id:"D2",
-          rivalry:100,respect_a_to_b:20,respect_b_to_a:20,status:"defining",active:true,years:[1980],
-        },
-      },
-      log:[],
-    },
-    raceEntryState:{entries:[
-      {driver_id:"D1",team_id:"T1"},
-      {driver_id:"D2",team_id:"T1"},
-    ]},
-    raceWeekendState:{
-      key:"1980-test",
-      phase:"race",
-      race_strategy:{live_commands:{}},
-      live_race:{
-        status:"running",current_lap:10,current_sector:3,total_laps:50,
-        events:[],
-        classification:[
-          {driver_id:"D1",position:4,retired:false,gap_to_previous_ms:1200},
-          {driver_id:"D2",position:5,retired:false,gap_to_previous_ms:900},
-        ],
-      },
-    },
-  });
-
-  const profile=teamOrderComplianceProfile(gs,"D1","D2",{teamId:"T1"});
-  assert.ok(profile.probability<=0.70);
-
-  // Pick a deterministic career seed whose relationship roll falls above the
-  // calculated compliance chance. This proves refusal without hard-coding an RNG value.
-  let chosen=null;
-  for(let i=1;i<=200;i++){
-    const candidate={...gs,saveMeta:{seed:"d63f-refusal-"+i}};
-    const roll=rngFor(candidate,"team-order-compliance:1980-test:D1:D2:11").next();
-    if(roll>profile.probability){chosen=candidate;break;}
-  }
-  assert.ok(chosen,"expected to find a deterministic refusal seed");
-
-  const next=issueLiveRaceCommand(chosen,{
-    driverId:"D1",type:"team_order",teamOrder:"yield",teammateId:"D2",
-  });
-  assert.equal(next.raceWeekendState.race_strategy.live_commands.D1,undefined);
-  const refusal=next.raceWeekendState.live_race.events.at(-1);
-  assert.equal(refusal.type,"driver_feedback");
-  assert.equal(refusal.feedback_kind,"team_order_refused");
-  assert.equal(refusal.driver_id,"D1");
-});

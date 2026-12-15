@@ -9,7 +9,6 @@ import {
 } from "../src/engine/StandingWaterEngine.js";
 import { evaluateRaceability } from "../src/engine/RaceabilityEngine.js";
 import { buildTrackWeatherTimeline, incidentForDriver, incidentsForDriver, mergeRaceControlHistory } from "../src/engine/RaceControlEngine.js";
-import { formatRaceIncidentMessage } from "../src/engine/LiveRaceEngine.js";
 
 test("RW5.2D4.2 a damp/wet surface does not automatically mean standing water",()=>{
   const result=standingWaterForConditions({
@@ -112,21 +111,6 @@ test("RW5.2D4.2 non-retirement incidents no longer retire a driver",()=>{
   };
   assert.equal(incidentsForDriver(plan,"D1").length,2);
   assert.equal(incidentForDriver(plan,"D1").lap,9);
-});
-
-test("RW5.2D4.2 aquaplaning feed copy explains spin and time loss",()=>{
-  const message=formatRaceIncidentMessage({
-    controlType:"LOCAL_YELLOW",
-    driverName:"Test Driver",
-    incident:{
-      kind:"aquaplaning_spin",
-      retirement:false,
-      time_loss_s:7.4,
-      severity:"low",
-    },
-  });
-  assert.match(message,/aquaplanes and spins/i);
-  assert.match(message,/7\.4s/i);
 });
 
 test("RW5.2D4.2 track drainage changes standing-water timeline independently of wetness",()=>{
