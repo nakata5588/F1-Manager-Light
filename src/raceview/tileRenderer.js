@@ -17,7 +17,7 @@
 // unevenly under a following camera). Each tile carries a small painted bleed
 // margin, so neighbours overlap with identical pixels and no seams show.
 
-import { paintTrackWorld } from "./trackPainter.js";
+import { paintTrackWorld, raceViewTextures } from "./trackPainter.js";
 
 const TILE_PX=384;
 const BLEED_PX=2;
@@ -40,6 +40,29 @@ function workersSupported(){
   return typeof Worker!=="undefined"&&
     typeof OffscreenCanvas!=="undefined"&&
     typeof OffscreenCanvas.prototype?.transferToImageBitmap==="function";
+}
+
+// Plain grass for the part of a view that reaches past the painted scenery.
+// Same texture, layers and world anchoring as the painter's ground, drawn in
+// the caller's current transform, so it continues the ground without a band.
+function paintGroundBackdrop(ctx,world,view,ppm){
+  const grass=raceViewTextures(world?.palette)?.grass;
+  if(!grass)return;
+  const layer=(metresPerTile,rotateDeg,alpha)=>{
+    const pattern=ctx.createPattern(grass,"repeat");
+    const s=metresPerTile/grass.width;
+    if(pattern&&typeof DOMMatrix!=="undefined")pattern.setTransform(new DOMMatrix().rotate(rotateDeg).scale(s,s));
+    ctx.globalAlpha=alpha;
+    ctx.fillStyle=pattern||"#6f9a3c";
+    ctx.fillRect(view.x,view.y,view.w,view.h);
+  };
+  ctx.save();
+  ctx.scale(ppm,ppm);
+  ctx.translate(-view.x,-view.y);
+  layer(173,0,1);
+  layer(461,37,.45);
+  layer(61,71,.25);
+  ctx.restore();
 }
 
 function releaseTile(tile){
@@ -192,11 +215,27 @@ export class TrackTileRenderer{
   }
 
   /**
-   * Draw the world for camera {cx, cy, ppm} into a context of size W×H (CSS
-   * px, already scaled for devicePixelRatio by the caller).
+   * Draw the world for camera {cx, cy, ppm, rot} into a context of size W×H
+   * (CSS px, already scaled for devicePixelRatio by the caller). `rot` turns
+   * the whole picture about the screen centre (radians, as ctx.rotate).
    * Returns true when every tile was ready (no fallback used).
    */
-  draw(ctx,{cx,cy,ppm},W,H){
+  draw(ctx,{cx,cy,ppm,rot=0},W,H){
+    if(!rot)return this.drawAxisAligned(ctx,{cx,cy,ppm},W,H);
+    // A turned camera: paint the axis-aligned box that covers the turned
+    // screen, then rotate it into place about the screen centre.
+    const c=Math.abs(Math.cos(rot)),s=Math.abs(Math.sin(rot));
+    const W2=W*c+H*s,H2=W*s+H*c;
+    ctx.save();
+    ctx.translate(W/2,H/2);
+    ctx.rotate(rot);
+    ctx.translate(-W2/2,-H2/2);
+    const complete=this.drawAxisAligned(ctx,{cx,cy,ppm},W2,H2);
+    ctx.restore();
+    return complete;
+  }
+
+  drawAxisAligned(ctx,{cx,cy,ppm},W,H){
     this.ensureOverview();
     this.wanted=[];
     this.wantedKeys.clear();
@@ -205,9 +244,12 @@ export class TrackTileRenderer{
     ctx.save();
     ctx.imageSmoothingEnabled=true;
     ctx.imageSmoothingQuality="high";
-    ctx.fillStyle="#6f7a3f";
-    ctx.fillRect(0,0,W,H);
     const b=this.world.bounds;
+    if(x0<b.minX||y0<b.minY||x0+viewW>b.maxX||y0+viewH>b.maxY){
+      // The view reaches past the painted scenery: carry on with plain grass
+      // so the circuit never sits in an empty band.
+      paintGroundBackdrop(ctx,this.world,{x:x0,y:y0,w:viewW,h:viewH},ppm);
+    }
     const s=ppm/this.overviewPpm;
     // Only the visible part of the overview bitmap is drawn (source rect), so
     // the fallback costs one viewport-sized blit.
