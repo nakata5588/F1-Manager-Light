@@ -6,6 +6,12 @@ import { activeDriverContracts } from "@/domain/driverContracts";
 import { activeStaffContracts } from "@/domain/liveContracts";
 import { managerGameplayEffects } from "@/domain/managerProfile";
 import { gameplayRngFor } from "@/core/random";
+import {
+  sponsorEligibility as marketSponsorEligibility,
+  sponsorEraScale,
+  sponsorMarketOffers,
+  teamCommercialProfile,
+} from "@/domain/sponsorMarket";
 
 /* ----------------- utils ----------------- */
 const fmtMoney = (n) => {
@@ -461,49 +467,11 @@ function SponsorsTab({ sponsors }) {
   const canAddMain = activeMains.length < 1;
   const canAddSecondary = activeSeconds.length < 3;
 
-  const commercialProfile = useMemo(() => {
-    const teamRows = Array.isArray(gameState?.standings?.teams) ? gameState.standings.teams : [];
-    const sorted = [...teamRows].sort((a,b) => Number(b?.points || 0) - Number(a?.points || 0));
-    const pos = sorted.findIndex((row) => String(pick(row, ["team_id","constructor_id","id"], "")) === String(teamId));
-    const position = pos >= 0 ? pos + 1 : null;
-    const totalTeams = Math.max(1, sorted.length || (gameState?.teams || []).length || 1);
-
-    const results = Array.isArray(gameState?.results) ? gameState.results : [];
-    let wins = 0, podiums = 0;
-    for (const event of results) {
-      for (const row of event?.classification || []) {
-        if (String(row?.team_id || "") !== String(teamId)) continue;
-        const p = Number(row?.position);
-        if (p === 1) wins += 1;
-        if (p >= 1 && p <= 3) podiums += 1;
-      }
-    }
-
-    const brand = (gameState?.teamBrands || []).find((row) =>
-      String(pick(row, ["team_id","team","constructor"], "")) === String(teamId)
-    );
-    const expectation = String(pick(brand, ["board_expectation"], "")).toLowerCase();
-    let prestige = 0.42;
-    if (/championship|title/.test(expectation)) prestige = 0.78;
-    else if (/race_wins|wins/.test(expectation)) prestige = 0.70;
-    else if (/podium/.test(expectation)) prestige = 0.60;
-    else if (/points|midfield|top/.test(expectation)) prestige = 0.48;
-    else if (/survival|backmarker/.test(expectation)) prestige = 0.32;
-
-    const standingScore = position
-      ? Math.max(0.2, 1 - (position - 1) / Math.max(1, totalTeams - 1))
-      : 0.45;
-    const boardRep = Number(gameState?.board?.reputation ?? 0.5);
-    const resultsScore = Math.min(1, 0.35 + wins * 0.18 + podiums * 0.06);
-    const score = Math.max(0, Math.min(1,
-      prestige * 0.40 +
-      standingScore * 0.25 +
-      boardRep * 0.20 +
-      resultsScore * 0.15
-    ));
-
-    return { score, position, totalTeams, wins, podiums, boardRep };
-  }, [gameState?.standings, gameState?.results, gameState?.teams, gameState?.teamBrands, gameState?.board, teamId]);
+  const commercialProfile = useMemo(
+    () => teamCommercialProfile(gameState, teamId, { boardReputation: gameState?.board?.reputation }),
+    [gameState?.standings, gameState?.results, gameState?.teams, gameState?.teamBrands, gameState?.board, gameState?.activeYear, teamId]
+  );
+  const eraScale = useMemo(() => sponsorEraScale(gameState, Y), [gameState?.teamBrands, gameState?.dbTeamBrands, Y]);
 
   const commercialScore = Math.round(
     Number.isFinite(Number(gameState?.commercialScore))
@@ -511,48 +479,28 @@ function SponsorsTab({ sponsors }) {
       : commercialProfile.score * 100
   );
 
-  const sponsorEligibility = useCallback((sp) => {
-    const objective = String(pick(sp, ["objective_type"], "") || "").toLowerCase();
-    const annual = N(pick(sp, ["annual_income","anual_income","value_year"], 0), 0);
-    const baseThreshold = {
-      wins: 0.68,
-      podiums: 0.58,
-      top_6: 0.50,
-      top_10: 0.38,
-      qualifying: 0.30,
-    }[objective] ?? 0.25;
-    const valuePremium = annual >= 3_500_000 ? 0.05 : annual >= 2_500_000 ? 0.025 : 0;
-    const required = Math.min(0.85, baseThreshold + valuePremium);
-    const relationshipScore = commercialScore / 100;
-    const eligible = relationshipScore >= required;
-    const objectiveLabel = objective ? objective.replace(/_/g, " ") : "brand fit";
-    return {
-      eligible,
-      required,
-      score: relationshipScore,
-      text: eligible
-        ? `Eligible · ${objectiveLabel} requirement met`
-        : `Needs Commercial Score ${Math.round(required*100)} for ${objectiveLabel} (current ${commercialScore})`,
-    };
-  }, [commercialScore]);
+  const sponsorEligibility = useCallback(
+    (sp) => marketSponsorEligibility(sp, commercialScore, { eraScale }),
+    [commercialScore, eraScale]
+  );
 
   const loadCatalog = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await fetch("/data/core_sponsors_catalog.json", { cache: "no-store" });
-      const json = await res.json();
-      const pool = Array.isArray(json) ? json : json?.list || [];
+      let pool = [];
+      try {
+        const res = await fetch("/data/core_sponsors_catalog.json", { cache: "no-store" });
+        const json = await res.json();
+        pool = Array.isArray(json) ? json : json?.list || [];
+      } catch (e) {
+        console.warn("sponsor catalogue unavailable:", e);
+      }
 
-      // ativos neste ano
-      const activeNow = pool.filter((sp) => {
-        const from = Number(pick(sp, ["start_year", "from_year"], -Infinity));
-        const to = Number(pick(sp, ["end_year", "to_year"], Infinity));
-        return Y >= from && Y <= (Number.isFinite(to) ? to : Infinity);
-      });
-
-      // excluir já assinados (por sponsor_id)
+      // Historical sponsors of this season plus generated partners, minus
+      // anyone already under contract with a team (ours included).
       const signed = new Set(sponsors.map((s) => String(s.sponsor_id)));
-      const avail = activeNow.filter((sp) => !signed.has(String(pick(sp, ["sponsor_id", "id", "name"]))));
+      const avail = sponsorMarketOffers(pool, gameState, { year: Y })
+        .filter((sp) => !signed.has(String(pick(sp, ["sponsor_id", "id", "name"]))));
 
       // Keep ineligible sponsors visible so the player can see what is required.
       const filteredBySlots = avail.filter((sp) => {
@@ -567,7 +515,7 @@ function SponsorsTab({ sponsors }) {
     } finally {
       setLoading(false);
     }
-  }, [Y, sponsors, canAddMain, canAddSecondary]);
+  }, [Y, sponsors, canAddMain, canAddSecondary, gameState]);
 
   const finalizeSponsor = useCallback(
     (sp, terms = {}) => {
@@ -612,6 +560,8 @@ function SponsorsTab({ sponsors }) {
         bonus_championship,
         objective_type: objective.type,
         objective_target: objective.target,
+        penalties: pick(sp, ["penalties"], null),
+        generated: Boolean(sp?.generated),
         satisfaction: 70,
         relationship_note: `New partnership · objective: ${objective.label}`,
         status: "active",
