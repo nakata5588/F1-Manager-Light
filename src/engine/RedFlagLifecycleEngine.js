@@ -8,64 +8,13 @@
 // D4.6 decides when a restart is safe enough to authorise.
 
 import { createRestartMonitor } from "./RestartHysteresisEngine.js";
+import { redFlagClockPolicyForYear, redFlagHoldingAreaForYear, redFlagWorkPolicyForYear } from "../domain/seasonRules.js";
 
 const num=(v,fb=0)=>{const n=Number(v);return Number.isFinite(n)?n:fb;};
 
-export function redFlagHoldingAreaForYear(yearInput){
-  const year=Number(yearInput)||1980;
-  // For 2015 the FIA changed the normal suspension holding location from the
-  // starting grid to the pit lane. Earlier eras are represented by the grid.
-  return year>=2015?"pit_lane":"starting_grid";
-}
-
-export function redFlagClockPolicyForYear(yearInput){
-  const year=Number(yearInput)||1980;
-  // The simulation currently has no separate wall-clock race limit. Track
-  // progress always freezes. Modern FIA rules keep formal timekeeping running
-  // while accounting for suspension duration separately.
-  return year>=2015
-    ?"timekeeping_continues_suspension_allowance"
-    :"track_progress_frozen";
-}
-
-
-export function redFlagWorkPolicyForYear(yearInput){
-  const year=Number(yearInput)||1980;
-  if(year>=2021){
-    return {
-      id:"restricted_accident_work",
-      label:"Restricted suspension work",
-      tyre_change:true,
-      genuine_accident_repair:true,
-      front_wing_adjustment:true,
-      routine_component_replacement:false,
-      refuelling:false,
-      notes:"Tyres may be changed; only genuine accident damage may be repaired and front-wing aero may be adjusted with existing parts.",
-    };
-  }
-  if(year>=1993){
-    return {
-      id:"broad_suspension_work",
-      label:"Broad suspension work",
-      tyre_change:true,
-      genuine_accident_repair:true,
-      front_wing_adjustment:true,
-      routine_component_replacement:true,
-      refuelling:false,
-      notes:"Cars may be worked on during the suspension. D4.5 models tyres now; component work waits for the damage model.",
-    };
-  }
-  return {
-    id:"historic_restart_service",
-    label:"Historic restart service",
-    tyre_change:true,
-    genuine_accident_repair:true,
-    front_wing_adjustment:true,
-    routine_component_replacement:true,
-    refuelling:false,
-    notes:"Historic stoppages and restarts used broader service procedures. D4.5 models tyre work while preserving future damage hooks.",
-  };
-}
+// Red flag procedures by era (holding area, clock, permitted work) live in
+// seasonRules.js.
+export { redFlagClockPolicyForYear, redFlagHoldingAreaForYear, redFlagWorkPolicyForYear };
 
 function snapshotClassification(rows=[]){
   return (rows||[])

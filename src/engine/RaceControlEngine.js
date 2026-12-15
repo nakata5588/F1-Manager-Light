@@ -12,7 +12,7 @@ import { evolveTrackEnvironment, initialiseTrackEnvironment } from "./TrackEnvir
 import { evaluateRaceability } from "./RaceabilityEngine.js";
 import { aquaplaningOutcome, aquaplaningRiskForDriver, standingWaterForConditions } from "./StandingWaterEngine.js";
 import { incidentRaceControlAssessment, weatherRaceControlAssessment } from "./RaceControlPolicyEngine.js";
-import { redFlagClockPolicyForYear, redFlagHoldingAreaForYear, redFlagWorkPolicyForYear } from "./RedFlagLifecycleEngine.js";
+import { raceControlRulesForYear } from "../domain/seasonRules.js";
 import { damageFromIncident } from "./CarDamageEngine.js";
 
 const clamp=(v,min=0,max=1)=>Math.max(min,Math.min(max,Number(v)||0));
@@ -30,54 +30,9 @@ function periodStartOrdinal(period){
 function periodEndOrdinal(period){
   return pointOrdinal(period?.to_lap,period?.to_sector??3);
 }
-export function raceControlRulesForYear(yearInput){
-  const year=Number(yearInput)||1980;
-  if(year<=1992)return {
-    era_id:"pre_standard_safety_car",
-    label:"Historic race control",
-    local_yellows:true,
-    safety_car:false,
-    virtual_safety_car:false,
-    red_flag:true,
-    restart_style:"era_restart",
-    red_flag_holding_area:redFlagHoldingAreaForYear(year),
-    red_flag_clock_policy:redFlagClockPolicyForYear(year),
-    red_flag_work_policy:redFlagWorkPolicyForYear(year),
-    safety_car_mode:"not_standardized",
-    weather_response_mode:"direct_stoppage_if_unraceable",
-    notes:"Local yellows and race stoppages are available; no modern routine Safety Car or VSC system is applied.",
-  };
-  if(year<=2014)return {
-    era_id:"safety_car_era",
-    label:"Safety Car era",
-    local_yellows:true,
-    safety_car:true,
-    virtual_safety_car:false,
-    red_flag:true,
-    restart_style:"rolling_restart",
-    red_flag_holding_area:redFlagHoldingAreaForYear(year),
-    red_flag_clock_policy:redFlagClockPolicyForYear(year),
-    red_flag_work_policy:redFlagWorkPolicyForYear(year),
-    safety_car_mode:"standard",
-    weather_response_mode:"safety_car_or_red_flag",
-    notes:"Safety Car and red flags are available; VSC is not yet part of race control.",
-  };
-  return {
-    era_id:"modern_race_control",
-    label:"Modern race control",
-    local_yellows:true,
-    safety_car:true,
-    virtual_safety_car:true,
-    red_flag:true,
-    restart_style:"modern_restart",
-    red_flag_holding_area:redFlagHoldingAreaForYear(year),
-    red_flag_clock_policy:redFlagClockPolicyForYear(year),
-    red_flag_work_policy:redFlagWorkPolicyForYear(year),
-    safety_car_mode:"standard",
-    weather_response_mode:"safety_car_or_red_flag",
-    notes:"Local yellows, VSC, Safety Car and red flags can be used according to incident severity; VSC remains a local incident mechanism rather than a general weather response.",
-  };
-}
+// Era race-control rules (yellows, Safety Car, VSC, red flag procedures)
+// live in seasonRules.js.
+export { raceControlRulesForYear };
 
 function weatherRow(gs,state){
   return (gs?.dbWeatherStates||gs?.weatherStates||[]).find((row)=>String(row?.id)===String(state))||{};
