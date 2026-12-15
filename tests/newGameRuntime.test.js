@@ -298,9 +298,18 @@ test("fresh career creates a new lowerSeriesWorld from the selected opening seas
 });
 
 
+// The game store is split across modules in src/state; read them as one source.
+async function gameStoreSource(){
+  const files=[
+    "GameStore.js","storeHelpers.js","storePersistence.js","databaseLoader.js",
+    "yearFilter.js","dailyWorld.js","raceWeekendActions.js",
+  ];
+  return (await Promise.all(files.map((file)=>fs.readFile(new URL("../src/state/"+file,import.meta.url),"utf8")))).join("\n");
+}
+
 test("New Game refuses unsafe legacy year-filter fallback when Season Pack materialization fails",async()=>{
   const [storeSource,newGameSource]=await Promise.all([
-    fs.readFile(new URL("../src/state/GameStore.js",import.meta.url),"utf8"),
+    gameStoreSource(),
     fs.readFile(new URL("../src/pages/NewGame.jsx",import.meta.url),"utf8"),
   ]);
   assert.equal(storeSource.includes('format: "legacy-year-filter"'),false);
@@ -322,7 +331,7 @@ test("dev-data bootstrap watches non-public constructor references and historica
 
 test("daily advance paths share one canonical subsystem pipeline and fail closed",async()=>{
   const [storeSource,buttonSource]=await Promise.all([
-    fs.readFile(new URL("../src/state/GameStore.js",import.meta.url),"utf8"),
+    gameStoreSource(),
     fs.readFile(new URL("../src/components/ui/AdvanceButton.jsx",import.meta.url),"utf8"),
   ]);
   assert.match(storeSource,/async function applyDailyWorldSystems\(/);
@@ -347,7 +356,7 @@ test("daily advance paths share one canonical subsystem pipeline and fail closed
 
 test("season rollover is atomic and never fabricates a partial next season",async()=>{
   const [storeSource,modalSource]=await Promise.all([
-    fs.readFile(new URL("../src/state/GameStore.js",import.meta.url),"utf8"),
+    gameStoreSource(),
     fs.readFile(new URL("../src/components/entity/SeasonSummaryModal.jsx",import.meta.url),"utf8"),
   ]);
   assert.equal(storeSource.includes("rolloverSeason fallback:"),false);

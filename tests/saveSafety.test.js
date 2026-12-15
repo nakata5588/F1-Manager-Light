@@ -654,7 +654,12 @@ test("finished race refresh state keeps final projected race needed for result f
 });
 
 test("rolling autosave writes one canonical Continue snapshot and no legacy duplicate",async()=>{
-  const source=await fs.readFile(new URL("../src/state/GameStore.js",import.meta.url),"utf8");
+  // The store is split across modules; read them as one source.
+  const source=(await Promise.all([
+    "../src/state/storePersistence.js",
+    "../src/state/GameStore.js",
+    "../src/state/raceWeekendActions.js",
+  ].map((file)=>fs.readFile(new URL(file,import.meta.url),"utf8")))).join("\n");
   assert.match(source,/function writeRollingAutosave\(gs\)/);
   assert.equal(
     (source.match(/localStorage\.setItem\("f1ml\.autosave"/g)||[]).length,
