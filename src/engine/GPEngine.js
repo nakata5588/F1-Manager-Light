@@ -1,4 +1,5 @@
 // src/engine/GPEngine.js
+import { seasonFinancialRules } from "../domain/seasonRules.js";
 import { driverCondition } from "../domain/driverRating.js";
 import { applyDriverMentalState, raceMentalStateChange } from "../domain/driverMentalState.js";
 import { combinedQualifyingPerformance, combinedRacePerformance } from "../domain/driverPerformance.js";
@@ -649,12 +650,8 @@ function updateSponsorRelationships(next) {
 // team scored at this race, plus the win bonus. One transaction per race,
 // keyed by season and date, so finalising twice never pays twice.
 function prizeMoneyRule(gs, year) {
-  const rows = Array.isArray(gs?.financialRules) && gs.financialRules.length ? gs.financialRules : (gs?.dbFinancialRules || []);
-  return rows.find((row) => {
-    const from = Number(row?.year_from ?? row?.year ?? -Infinity);
-    const to = Number(row?.year_to ?? row?.year ?? Infinity);
-    return year >= from && year <= to;
-  }) || null;
+  // financial_rules data over the era defaults (seasonRules.js).
+  return seasonFinancialRules(gs, year);
 }
 
 function prizeMoneyTransaction(gs, classification, { teamId, year, today, gpName }) {
