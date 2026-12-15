@@ -156,12 +156,20 @@ export function buildRaceEntryState(gs,{gp,roundIndex,teamEntryLimits=null}={}){
   const gpId=String(pick(gp,["gp_id","id","track_id"],gpFallback));
   const entries=[];
   const entryLimits=normalizedTeamEntryLimits(teamEntryLimits);
+  const playerTeamId=String(gs?.team?.team_id??gs?.team?.id??"");
 
   for(const teamId of teamIdsForEntries(gs)){
     const contracts=activeRaceContracts(gs,teamId);
     const reserveContracts=activeReserveContracts(gs,teamId);
     const usedReserveIds=new Set();
-    const slotLimit=entryLimits.has(String(teamId))?entryLimits.get(String(teamId)):2;
+    // Historical entry limits (a team that ran one car at an event) describe
+    // what happened, not a rule. The player's team runs a second car when it
+    // has two race drivers under contract.
+    const historicalLimit=entryLimits.has(String(teamId))?entryLimits.get(String(teamId)):2;
+    const playerTeam=String(teamId)===playerTeamId;
+    const slotLimit=playerTeam&&historicalLimit>0
+      ?Math.max(historicalLimit,Math.min(2,contracts.length))
+      :historicalLimit;
     const targetDate=gpDateISO(gp)||null;
     const reserveCar=reserveCarReadinessForDate(gs,teamId,targetDate);
     let reserveCarUsed=false;
