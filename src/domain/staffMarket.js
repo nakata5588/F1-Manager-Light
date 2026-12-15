@@ -3,6 +3,7 @@
 // This module owns who can be hired, salary guidance, team interest and
 // replacement cost so UI and engines do not invent separate market rules.
 
+import { seasonFinancialRules } from "./seasonRules.js";
 import {
   activeStaffContracts,
   collectionRows,
@@ -61,20 +62,10 @@ function staffAliveForDate(row,dateISO){
   const death=dateOnly(row?.death_date);
   return !death||!dateISO||death>dateISO;
 }
-function financialRule(gs){
-  const year=Number(gs?.activeYear);
-  const rows=[
-    ...collectionRows(gs?.financialRules),
-    ...collectionRows(gs?.dbFinancialRules),
-  ];
-  return rows.find((row)=>Number(row?.year)===year)
-    ||rows.filter((row)=>Number(row?.year)<=year).sort((a,b)=>num(b?.year)-num(a?.year))[0]
-    ||rows[0]
-    ||{};
-}
 export function staffSalaryBounds(gs){
-  const rule=financialRule(gs);
-  const min=Math.max(20_000,num(rule?.min_salary_staff,40_000));
+  // financial_rules data over the era defaults (seasonRules.js).
+  const rule=seasonFinancialRules(gs);
+  const min=Math.max(1_000,num(rule?.min_salary_staff,40_000));
   const max=Math.max(min,num(rule?.max_salary_staff,300_000));
   return {min,max};
 }

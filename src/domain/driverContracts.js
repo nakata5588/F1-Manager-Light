@@ -21,6 +21,7 @@ import { synchronizeTeamTeammateRelationships } from "./relationshipEvents.js";
 import { applyDriverReleaseRelationship, applyDriverRoleTeamRelationship } from "./driverTeamManagerDynamics.js";
 import { managerGameplayEffects } from "./managerProfile.js";
 import { applyFinanceTransaction } from "./teamFinance.js";
+import { seasonFinancialRules } from "./seasonRules.js";
 
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,Number(n)||0));
 
@@ -105,12 +106,7 @@ export function driverSalaryMarketAnchor(gs){
 
   // Fallback only when historical contract coverage is sparse. The normal
   // path is data-driven from the salaries already present in the active era.
-  const year=Number(gs?.activeYear);
-  if(Number.isFinite(year)&&year<=1984)return 450_000;
-  if(Number.isFinite(year)&&year<=1994)return 450_000;
-  if(Number.isFinite(year)&&year<=2004)return 1_000_000;
-  if(Number.isFinite(year)&&year<=2014)return 1_800_000;
-  return 3_000_000;
+  return seasonFinancialRules(gs).reference_driver_salary;
 }
 
 export function expectedDriverSalary(gs,driverId,{role=null}={}){

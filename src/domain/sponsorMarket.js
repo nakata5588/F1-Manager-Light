@@ -7,6 +7,7 @@
 
 import { preferLiveRows } from "./liveContracts.js";
 import { sponsorAnnualValue, sponsorIsActiveInYear } from "./teamEconomy.js";
+import { financeEraDefaults } from "./seasonRules.js";
 
 const text=(value)=>String(value??"");
 const unwrap=(value)=>(value&&typeof value==="object"&&"result" in value)?value.result:value;
@@ -42,17 +43,8 @@ export function sponsorTier(sp){
 }
 
 // Sponsor money relative to 1980. Seasons with team budgets in team_brands
-// use their median budget; the table covers the others.
-const ERA_SCALE=Object.freeze([
-  {to:1959,scale:0.10},
-  {to:1969,scale:0.25},
-  {to:1977,scale:0.60},
-  {to:1985,scale:1.00},
-  {to:1993,scale:2.50},
-  {to:2001,scale:5.00},
-  {to:2009,scale:9.00},
-  {to:Infinity,scale:7.00},
-]);
+// use their median budget; the era's sponsor scale (seasonRules.js) covers
+// the others.
 const REFERENCE_BUDGET_1980=12_000_000;
 
 export function sponsorEraScale(gs,year){
@@ -61,7 +53,7 @@ export function sponsorEraScale(gs,year){
     .map((row)=>num(pick(row,["starting_budget","start_budget","budget_start"],0),0))
     .filter((value)=>value>0)
     .sort((a,b)=>a-b);
-  const table=(ERA_SCALE.find((row)=>Number(year)<=row.to)||ERA_SCALE[ERA_SCALE.length-1]).scale;
+  const table=financeEraDefaults(year).sponsor_scale;
   if(budgets.length<4)return table;
   const median=budgets[Math.floor(budgets.length/2)];
   return clamp(median/REFERENCE_BUDGET_1980,table*0.4,table*2.5);

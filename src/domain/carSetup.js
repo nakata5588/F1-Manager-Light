@@ -9,6 +9,7 @@
 // hurts top speed; longer gearing helps top speed and hurts acceleration.
 
 import { hashSeed } from "../core/random.js";
+import { setupControlsForYear } from "./seasonRules.js";
 
 const finite=(value,fallback=0)=>{
   if(value===null||value===undefined||value==="")return fallback;
@@ -27,16 +28,8 @@ export const SETUP_CONTROLS=Object.freeze({
   differential:Object.freeze({id:"differential",label:"Differential",low:"Open",high:"Locked"}),
 });
 
-/** Controls a team could adjust in a given season. */
-export function setupControlsForYear(yearInput){
-  const year=finite(yearInput,1980);
-  if(year<1968)return ["gearing","suspension"];
-  if(year<1977)return ["wing","gearing","suspension"];
-  if(year<1983)return ["wing","gearing","suspension","ride_height"];
-  if(year<2014)return ["wing","gearing","suspension","ride_height","brake_balance"];
-  // Fixed gear ratios for the season from 2014.
-  return ["wing","suspension","ride_height","brake_balance","differential"];
-}
+// Setup controls by era live in seasonRules.js.
+export { setupControlsForYear };
 
 const optimumCache=new WeakMap();
 
