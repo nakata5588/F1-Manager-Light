@@ -16,6 +16,7 @@ import {
 import { buildQualifyingSessionInput } from "./QualifyingSessionEngine.js";
 import {
   engineerSetupProposal,
+  feedbackSetupProposal,
   setupControlsForYear,
   setupFeedback,
   setupQuality,
@@ -110,9 +111,9 @@ const gain=(current,perLap,laps)=>{
 
 /**
  * Record a finished run: knowledge, confidence, driver feedback and the
- * engineer's next proposal.
+ * engineer's next proposal (from that feedback, see feedbackSetupProposal).
  */
-export function recordPracticeRun(record,{state,car,programmeId,timedLaps,bestLapMs,technicalFeedback=60,seed="practice"}){
+export function recordPracticeRun(record,{state,car,programmeId,timedLaps,bestLapMs,technicalFeedback=60,engineerSkill=60,seed="practice"}){
   const programme=PRACTICE_RUN_PROGRAMMES[programmeId]||PRACTICE_RUN_PROGRAMMES.setup;
   const year=state?.track?.year??state?.year;
   const optimum=trackSetupOptimum(state?.track);
@@ -123,7 +124,14 @@ export function recordPracticeRun(record,{state,car,programmeId,timedLaps,bestLa
   // Confidence rises with laps on a good car and falls on a poor setup.
   const confidence=clamp(record.confidence+laps*programme.confidence*(quality-0.45)*2,0,100);
   const feedback=laps>0?setupFeedback(record.values,optimum,year,{technicalFeedback}):[];
-  const proposal=engineerSetupProposal(optimum,year,{knowledge,seed:`${seed}:${car?.driverId}:${Math.round(knowledge)}`});
+  // After running, the engineer works from what the driver felt on the
+  // setup he just drove; without laps there is nothing new to go on.
+  const proposal=laps>0
+    ?feedbackSetupProposal(record.values,optimum,year,{
+      technicalFeedback,engineerSkill,knowledge,
+      seed:`${seed}:${car?.driverId}:${record.runs.length+1}`,
+    })
+    :record.proposal??engineerSetupProposal(optimum,year,{knowledge,seed:`${seed}:${car?.driverId}:${Math.round(knowledge)}`});
   return {
     ...record,
     knowledge:round(knowledge),

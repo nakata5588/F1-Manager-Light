@@ -152,12 +152,48 @@ export function engineerSetupProposal(optimum,year,{knowledge=50,engineerSkill=6
   return values;
 }
 
+/** Smallest setup error (0-100 slider units) a driver can feel. */
+export function setupFeedbackThreshold(technicalFeedback=60){
+  return Math.max(3,16-clamp(technicalFeedback,0,100)*0.13);
+}
+
+/**
+ * The engineer's next setup after a run, built from the driver's feedback on
+ * the setup the car just ran: every control the driver could feel is moved
+ * towards what the circuit wants. A driver with good technical feedback
+ * feels smaller errors and judges their size better; a good race engineer
+ * and more knowledge of the circuit turn that into a bigger, surer step.
+ * Controls the driver could not feel stay where they are.
+ */
+export function feedbackSetupProposal(values,optimum,year,{
+  technicalFeedback=60,engineerSkill=60,knowledge=50,seed="feedback",
+}={}){
+  const feel=clamp(technicalFeedback,0,100)/100;
+  const skill=clamp(engineerSkill,0,100)/100;
+  const known=clamp(knowledge,0,100)/100;
+  const threshold=setupFeedbackThreshold(technicalFeedback);
+  const out={};
+  for(const id of setupControlsForYear(year)){
+    const current=clamp(values?.[id]??50,0,100);
+    const error=finite(optimum?.[id],50)-current;
+    if(Math.abs(error)<threshold){
+      out[id]=Math.round(current);
+      continue;
+    }
+    // How far off the driver thinks it is: poor feedback misjudges the size.
+    const misread=(hashSeed(`${seed}:${id}`)/4294967296*2-1)*(1-feel)*0.5;
+    const step=clamp((0.45+0.3*skill+0.2*known)*(1+misread),0.2,1);
+    out[id]=Math.round(clamp(current+error*step,0,100));
+  }
+  return out;
+}
+
 /**
  * Driver feedback for one control after running: direction and how sure the
  * driver is (technical feedback). Sensitive drivers spot smaller errors.
  */
 export function setupFeedback(values,optimum,year,{technicalFeedback=60}={}){
-  const threshold=Math.max(3,16-clamp(technicalFeedback,0,100)*0.13);
+  const threshold=setupFeedbackThreshold(technicalFeedback);
   const messages=[];
   for(const id of setupControlsForYear(year)){
     const delta=clamp(values?.[id],0,100)-finite(optimum?.[id],50);
