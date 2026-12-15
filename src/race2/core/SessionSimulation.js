@@ -366,6 +366,137 @@ export function sessionTrafficReport(state,carId){
   };
 }
 
+// AI in a timed session. Pit-wall habits, all deterministic:
+// - hold the car in the garage while a car on a timed lap or a bunch of cars
+//   is about to pass pit exit, in short steps, never past the last useful
+//   release;
+// - abort a timed lap that is clearly off the driver's best at a sector
+//   line, when there is still time to cool the tyres and try again.
+const AI_HOLD_STEP_MS=5000;
+const AI_MAX_HOLD_MS=45000;
+const AI_ABORT_SHARE=0.006;
+
+function isAiSessionCar(state,car){
+  const player=state?.session?.playerTeamId;
+  return player==null||text(car?.teamId)!==text(player);
+}
+
+function latestUsefulReleaseMs(state,run){
+  const timeLimit=finite(state?.session?.timeLimit,3600000);
+  const lapMs=Math.max(20000,finite(state?.session?.lapEstimateMs,90000));
+  const flyingLaps=Math.max(1,finite(run?.flyingLaps,1));
+  return timeLimit-(flyingLaps+1.15)*lapMs-PIT_EXIT_DELAY_MS-20000;
+}
+
+function aiReleaseHold(state,car,nowMs){
+  const session=car.session;
+  if(session.phase!=="garage"||session.releaseRequested||session.engineFailure)return null;
+  if(state.session.chequeredAtMs!=null)return null;
+  const run=currentRun(car);
+  if(!run||nowMs<finite(run.releaseAtMs,Infinity))return null;
+  const held=finite(session.trafficHoldMs,0);
+  if(held>=AI_MAX_HOLD_MS)return null;
+  const nextRelease=nowMs+AI_HOLD_STEP_MS;
+  if(nextRelease>latestUsefulReleaseMs(state,run))return null;
+  const traffic=sessionTrafficReport(state,car.carId);
+  const atExit=traffic?.atPitExit||[];
+  // Joining just ahead of a car on a timed lap spoils both laps; a bunch of
+  // cars at pit exit spoils the out lap.
+  const flyingClose=atExit.some((row)=>row.phase==="flying"&&Math.abs(row.gapS)<3);
+  const bunched=atExit.filter((row)=>Math.abs(row.gapS)<4).length>=2;
+  if(traffic?.level!=="heavy"&&!flyingClose&&!bunched)return null;
+  const plan=[...(session.plan||[])];
+  plan[session.runIndex]={...run,releaseAtMs:nextRelease};
+  return {
+    car:{...car,session:{...session,plan,trafficHoldMs:held+AI_HOLD_STEP_MS}},
+    event:held===0?{type:"session_traffic_hold",tick:state.tick,timeMs:nowMs,
+      carIds:[car.carId],driverIds:[car.driverId],
+      payload:{carsAtPitExit:(traffic.atPitExit||[]).length,run:session.runIndex+1}}:null,
+  };
+}
+
+function aiLapAbort(state,car,nowMs){
+  const session=car.session;
+  if(session.phase!=="flying"||session.lapStartedAtMs==null)return null;
+  if(state.session.singleLap||session.engineFailure)return null;
+  const done=(session.currentSectors||[]).length;
+  if(done<1||done>2)return null;
+  const checkKey=`${session.lapStartedAtMs}:${done}`;
+  if(session.aiAbortCheck===checkKey)return null;
+  const checked={...car,session:{...session,aiAbortCheck:checkKey}};
+  if(finite(session.runAborts,0)>=1)return {car:checked,event:null};
+  const best=session.bestSectors||[];
+  if(best.slice(0,done).some((value)=>value==null))return {car:checked,event:null};
+  const lapMs=Math.max(20000,finite(state.session.lapEstimateMs,90000));
+  const deltaMs=session.currentSectors.reduce((sum,value)=>sum+finite(value,0),0)
+    -best.slice(0,done).reduce((sum,value)=>sum+finite(value,0),0);
+  // Clever drivers spot a lost lap sooner.
+  const intelligence=clamp(finite(car?.performance?.driver?.raceIntelligence,60),0,100);
+  const threshold=lapMs*AI_ABORT_SHARE*(1.25-intelligence/200);
+  if(deltaMs<=threshold)return {car:checked,event:null};
+  // Another attempt must start before the flag: the rest of this lap at
+  // cool-down pace, then the line.
+  const restMs=lapMs*(1-done/3)/SESSION_PHASE_PACE.cool;
+  const chequer=state.session.chequeredAtMs??finite(state.session.timeLimit,3600000);
+  if(nowMs+restMs>=chequer-2000)return {car:checked,event:null};
+  const allowance=state.session.lapAllowance;
+  if(allowance!=null&&finite(session.totalLaps,0)+2>=allowance)return {car:checked,event:null};
+  return {
+    car:{...car,session:{...checked.session,phase:"cool",lapStartedAtMs:null,lapSectorStartMs:null,
+      currentSectors:[],abortedLaps:finite(session.abortedLaps,0)+1,runAborts:finite(session.runAborts,0)+1}},
+    event:{type:"session_lap_aborted",tick:state.tick,timeMs:nowMs,carIds:[car.carId],driverIds:[car.driverId],
+      payload:{sector:done,deltaMs:round(deltaMs,0),ai:true}},
+  };
+}
+
+// Out-lap spacing: a car preparing a timed lap backs off to open a gap to the
+// car ahead (a slow car needs more room than one already on a push lap) and
+// lets a car on a timed lap closing from behind go by.
+const AI_GAP_SLOW_AHEAD_S=4.5;
+const AI_GAP_FLYING_AHEAD_S=2.5;
+const AI_SPACING_PACE=0.8;
+
+/** Pace factor for an AI car on its out lap or cool-down lap (1 = no change). */
+export function aiOutLapPaceFactor(state,car,trackCars,nowMs=finite(state?.simulationTimeMs,0)){
+  const phase=car?.session?.phase;
+  if((phase!=="out"&&phase!=="cool")||!isAiSessionCar(state,car))return 1;
+  const lengthM=Math.max(1,finite(state?.track?.lengthM,5000));
+  const lapMs=Math.max(20000,finite(state?.session?.lapEstimateMs,90000));
+  const chequer=state?.session?.chequeredAtMs??finite(state?.session?.timeLimit,3600000);
+  // No time to spare: the timed lap must start before the flag.
+  const toLineM=lengthM-finite(car.distanceAlongLapM,0);
+  const toLineMs=toLineM/lengthM*lapMs/SESSION_PHASE_PACE.out;
+  if(nowMs+toLineMs*1.35>=chequer-5000)return 1;
+  const lapSpeed=lengthM/(lapMs/1000);
+  const position=finite(car.distanceAlongLapM,0);
+  for(const other of trackCars){
+    if(other.carId===car.carId)continue;
+    const otherPhase=other.session?.phase;
+    if(otherPhase==="in")continue;
+    const aheadS=forwardGapM(lengthM,position,finite(other.distanceAlongLapM,0))/lapSpeed;
+    const wanted=otherPhase==="flying"?AI_GAP_FLYING_AHEAD_S:AI_GAP_SLOW_AHEAD_S;
+    if(aheadS>0&&aheadS<wanted)return AI_SPACING_PACE;
+    const behindS=forwardGapM(lengthM,finite(other.distanceAlongLapM,0),position)/lapSpeed;
+    if(otherPhase==="flying"&&behindS>0&&behindS<2)return AI_SPACING_PACE;
+  }
+  return 1;
+}
+
+/** AI pit-wall decisions for this step (garage holds and lap aborts). */
+export function applySessionAI(state,nowMs=finite(state?.simulationTimeMs,0)){
+  const events=[];
+  let changed=false;
+  const cars=(state?.cars||[]).map((car)=>{
+    if(!isAiSessionCar(state,car))return car;
+    const decision=aiReleaseHold(state,car,nowMs)??aiLapAbort(state,car,nowMs);
+    if(!decision)return car;
+    changed=true;
+    if(decision.event)events.push(decision.event);
+    return decision.car;
+  });
+  return {cars:changed?cars:state.cars,events};
+}
+
 function applySessionCommands(state){
   const queue=Array.isArray(state?.commandQueue)?state.commandQueue:[];
   if(!queue.length)return {cars:state.cars,commandQueue:[],events:[]};
@@ -631,7 +762,7 @@ function resolveSessionTiming(state,previousCars,cars,stepMs){
         const plan=session.plan||[];
         session={...session,phase:"garage",runIndex:session.runIndex+1,
           runsCompleted:finite(session.runsCompleted,0)+1,lapStartedAtMs:null,
-          currentSectors:[],boxRequested:false};
+          currentSectors:[],boxRequested:false,runAborts:0,trafficHoldMs:0};
         next={...next,speedMs:0,speedKmh:0,accelerationMs2:0,
           absoluteDistanceM:round(nextEntry,6),
           pitState:{...(next.pitState||{}),status:"garage"},battle:next.battle};
@@ -700,7 +831,8 @@ export function stepSessionState(state){
   const nowMs=finite(state.simulationTimeMs,0);
   const timeLimit=finite(state.session.timeLimit,3600000);
 
-  const commands=applySessionCommands(state);
+  const ai=applySessionAI(state,nowMs);
+  const commands=applySessionCommands(ai.cars===state.cars?state:{...state,cars:ai.cars});
   let cars=commands.cars
     .map((car)=>releaseFromGarage(state,car,nowMs))
     .map((car)=>joinTrack(state,car,nowMs));
@@ -713,7 +845,7 @@ export function stepSessionState(state){
   const interference=sessionInterference(state,trackCars);
   const moved=cars.map((car)=>{
     if(!onTrack(car))return car;
-    const phasePace=SESSION_PHASE_PACE[car.session?.phase]??1;
+    const phasePace=(SESSION_PHASE_PACE[car.session?.phase]??1)*aiOutLapPaceFactor(state,car,trackCars,nowMs);
     const factor=interference.get(car.carId)??1;
     const paced={...car,sessionPaceMultiplier:round(phasePace*factor,6)};
     return advanceRaceCar(working,paced,stepMs,{ignoreTraffic:true});
@@ -734,7 +866,7 @@ export function stepSessionState(state){
   const finished=chequeredAtMs!=null&&(!anyOut||nextTime>=chequeredAtMs+FLAG_GRACE_MS);
   const evolution=trackEvolution(finite(state.session.trackEvolution?.laps,0)+timing.newLaps);
 
-  const rawEvents=[...commands.events,...timing.events];
+  const rawEvents=[...ai.events,...commands.events,...timing.events];
   if(state.session.chequeredAtMs==null&&chequeredAtMs!=null){
     rawEvents.push({type:"session_chequered_flag",tick:state.tick,timeMs:chequeredAtMs,carIds:[],driverIds:[],payload:{}});
   }
