@@ -17,6 +17,7 @@ import {
   canonicalTimingReferenceSpeedMs,
 } from "./RaceClassification.js";
 import { canonicalProjectedTyreWearPerLap } from "./RaceResources.js";
+import { seasonRaceRules } from "../../domain/seasonRules.js";
 
 const finite=(value,fallback=null)=>{
   if(value===null||value===undefined||value==="")return fallback;
@@ -333,6 +334,17 @@ export function buildCanonicalStrategyForecasts(state,cars=state?.cars||[]){
   const stateLike={...state,cars};
   const classification=buildRaceClassification(stateLike);
   const positionByCar=new Map(classification.map((row)=>[String(row?.carId??""),row?.position]));
+  // Cars directly ahead and behind on the road, with the timing gap (same lap only).
+  const neighbours=new Map(classification.map((row,index)=>{
+    const ahead=index>0?classification[index-1]:null;
+    const behind=classification[index+1]??null;
+    return [String(row?.carId??""),{
+      aheadCarId:ahead?.carId??null,
+      gapAheadMs:ahead?finite(row?.intervalMs,null):null,
+      behindCarId:behind?.carId??null,
+      gapBehindMs:behind?finite(behind?.intervalMs,null):null,
+    }];
+  }));
   const referenceSpeedMs=Math.max(25,finite(canonicalTimingReferenceSpeedMs(stateLike),55));
   const length=Math.max(1,finite(state?.track?.lengthM,1));
   const finishDistance=length*lapLimitFor(state);
@@ -427,6 +439,10 @@ export function buildCanonicalStrategyForecasts(state,cars=state?.cars||[]){
       forecast:{
         model:"rw11d",
         current_position:position,
+        ahead_car_id:neighbours.get(String(car?.carId??""))?.aheadCarId??null,
+        gap_ahead_ms:neighbours.get(String(car?.carId??""))?.gapAheadMs??null,
+        behind_car_id:neighbours.get(String(car?.carId??""))?.behindCarId??null,
+        gap_behind_ms:neighbours.get(String(car?.carId??""))?.gapBehindMs??null,
         pit_window:window?{
           from_lap:window.from_lap,
           to_lap:window.to_lap,
@@ -487,7 +503,86 @@ export function buildCanonicalStrategyForecasts(state,cars=state?.cars||[]){
   }));
 }
 
-function planCar(state,car,forecast){
+
+// AI pit tactics from the real gaps on the road (green flag only):
+// - undercut: the car ahead is within what a fresh set gains on the in and
+//   out laps, it has not stopped either and is due too, and our own stop is
+//   one to three laps away: stop now;
+// - cover: the car that was just behind has stopped and would come out
+//   within reach on fresh tyres: stop now to keep the place;
+// - traffic: stopping now drops the car into a group: stay out one lap more
+//   while the tyres still hold.
+// The undercut is worth more in the eras the season rules say so.
+const undercutCache=new Map();
+function undercutStrength(state){
+  const year=finite(state?.track?.year,1980);
+  if(!undercutCache.has(year))undercutCache.set(year,finite(seasonRaceRules(null,year)?.undercut_strength,0.7));
+  return undercutCache.get(year);
+}
+function stopsOf(car){
+  return Array.isArray(car?.pitState?.history)?car.pitState.history.length:0;
+}
+function lastStop(car){
+  const history=Array.isArray(car?.pitState?.history)?car.pitState.history:[];
+  return history[history.length-1]??null;
+}
+
+export function aiPitTactic(state,car,forecast,{carsById=new Map(),forecasts=new Map(),referenceSpeedMs=55}={}){
+  const strategy=car?.resources?.strategy||{};
+  if(strategy?.aiControlled===false||!forecast?.pit_window)return null;
+  if(!["planned","degradation"].includes(text(forecast?.pit_reason)))return null;
+  const control=text(state?.raceControlState?.mode||"green");
+  if(control&&control!=="green")return null;
+  const reachable=nextReachablePitLap(state,car);
+  if(reachable==null||remainingLapsFor(state,car)<8)return null;
+  const strength=undercutStrength(state);
+  if(strength<0.3)return null;
+  const stops=stopsOf(car);
+  const memo=strategy?.pitTactic;
+  if(memo&&finite(memo.stops,-1)===stops&&finite(memo.lap,0)>=reachable)return memo;
+
+  const recommended=finite(forecast.pit_window.recommended_lap,reachable);
+  const lapsEarly=recommended-reachable;
+  const condition=clamp(finite(car?.tyre?.condition,100),0,100);
+  const wornPenalty=Math.max(0,finite(tyreConditionEffects(condition)?.pace_penalty_s,0));
+  const freshGainS=strength*(0.8+2*wornPenalty);
+  const driver=car?.performance?.driver||{};
+  const aggression=clamp(finite(driver.aggression,50),0,100);
+  const intelligence=clamp(finite(driver.raceIntelligence,60),0,100);
+  const currentLap=currentLapFor(car);
+  const make=(lap,reason,target=null)=>({lap,reason,target,stops,decidedLap:currentLap});
+
+  // Cover: a rival that was within reach behind has just stopped.
+  if(lapsEarly<=5){
+    const reachM=(freshGainS+1.5)*referenceSpeedMs;
+    const own=finite(car?.absoluteDistanceM,0);
+    for(const other of carsById.values()){
+      if(other?.carId===car?.carId||other?.dnf||stopsOf(other)<=stops)continue;
+      const stop=lastStop(other);
+      if(finite(stop?.lap,-9)<currentLap-1)continue;
+      const virtualM=finite(other?.absoluteDistanceM,0)+finite(stop?.lossMs,0)/1000*referenceSpeedMs;
+      if(virtualM<own&&own-virtualM<=reachM)return make(reachable,"cover",other.carId);
+    }
+  }
+
+  // Undercut on the car directly ahead.
+  const ahead=carsById.get(String(forecast?.ahead_car_id??""));
+  const gapAheadS=finite(forecast?.gap_ahead_ms,null);
+  if(ahead&&gapAheadS!=null&&lapsEarly>=1&&lapsEarly<=3&&stopsOf(ahead)===stops&&!ahead?.pitState?.active){
+    const attackS=freshGainS*(0.85+(aggression-50)/250+(intelligence-60)/400);
+    const aheadDue=Boolean(forecasts.get(String(ahead.carId))?.pit_window);
+    const clearRejoin=finite(forecast?.pit_rejoin_traffic_count,0)<=1;
+    if(aheadDue&&clearRejoin&&gapAheadS/1000<attackS)return make(reachable,"undercut",ahead.carId);
+  }
+
+  // Traffic: one more lap rather than a rejoin into a group.
+  if(lapsEarly<=0&&finite(forecast?.pit_rejoin_traffic_count,0)>=3&&condition>40&&remainingLapsFor(state,car)>10){
+    return make(Math.min(lapLimitFor(state)-2,reachable+1),"traffic");
+  }
+  return null;
+}
+
+function planCar(state,car,forecast,tactic=null){
   if(!car)return car;
   const strategy=car?.resources?.strategy||{};
   const base={
@@ -549,7 +644,7 @@ function planCar(state,car,forecast){
   const reachable=nextReachablePitLap(state,car);
   if(reachable==null)return base;
   const recommended=clamp(
-    Math.round(finite(window?.recommended_lap,reachable)),
+    Math.round(finite(tactic?.lap,finite(window?.recommended_lap,reachable))),
     reachable,
     lapLimitFor(state)
   );
@@ -573,9 +668,12 @@ function planCar(state,car,forecast){
         nextTyreId,
         tyreChangeRequested,
         repairComponentsRequested:repairComponents,
-        autoPitReason:adaptive||automaticWindow||forecast?.pit_reason==="damage_repair"
-          ?forecast?.pit_reason??"strategy"
-          :strategy?.autoPitReason??null,
+        autoPitReason:tactic
+          ?tactic.reason
+          :adaptive||automaticWindow||forecast?.pit_reason==="damage_repair"
+            ?forecast?.pit_reason??"strategy"
+            :strategy?.autoPitReason??null,
+        pitTactic:tactic??null,
       },
     },
   };
@@ -584,7 +682,11 @@ function planCar(state,car,forecast){
 export function planCanonicalPitStrategies(state,cars=state?.cars||[]){
   const stateLike={...state,cars};
   const forecasts=buildCanonicalStrategyForecasts(stateLike,cars);
-  return (cars||[]).map((car)=>
-    planCar(stateLike,car,forecasts.get(String(car?.carId??""))??null)
-  );
+  const carsById=new Map((cars||[]).filter(Boolean).map((car)=>[String(car?.carId??""),car]));
+  const referenceSpeedMs=Math.max(25,finite(canonicalTimingReferenceSpeedMs(stateLike),55));
+  return (cars||[]).map((car)=>{
+    const forecast=forecasts.get(String(car?.carId??""))??null;
+    const tactic=aiPitTactic(stateLike,car,forecast,{carsById,forecasts,referenceSpeedMs});
+    return planCar(stateLike,car,forecast,tactic);
+  });
 }
