@@ -9,6 +9,7 @@ import { gameplayRngFor } from "@/core/random";
 import {
   sponsorEligibility as marketSponsorEligibility,
   sponsorEraScale,
+  currentCommercialScore,
   sponsorMarketOffers,
   teamCommercialProfile,
 } from "@/domain/sponsorMarket";
@@ -440,6 +441,7 @@ function SponsorsTab({ sponsors }) {
 
   const [status, setStatus] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
+  const [offerFilter, setOfferFilter] = useState("all");
   const [catalog, setCatalog] = useState(null);
   const [loading, setLoading] = useState(false);
   const [negotiating, setNegotiating] = useState(null);
@@ -473,16 +475,35 @@ function SponsorsTab({ sponsors }) {
   );
   const eraScale = useMemo(() => sponsorEraScale(gameState, Y), [gameState?.teamBrands, gameState?.dbTeamBrands, Y]);
 
-  const commercialScore = Math.round(
-    Number.isFinite(Number(gameState?.commercialScore))
-      ? Number(gameState.commercialScore)
-      : commercialProfile.score * 100
-  );
+  // Stored score once the season is running, otherwise the team's history.
+  const commercialScore = currentCommercialScore(gameState, teamId);
 
   const sponsorEligibility = useCallback(
     (sp) => marketSponsorEligibility(sp, commercialScore, { eraScale }),
     [commercialScore, eraScale]
   );
+
+  // Offers shown: the type and offer filters apply, sponsors the team can
+  // sign right now come first, then by annual value.
+  const visibleCatalog = useMemo(() => {
+    if (!catalog) return null;
+    const annualOf = (sp) => N(pick(sp, ["annual_income", "anual_income", "value_year"], 0), 0);
+    return catalog
+      .map((sp) => ({
+        sp,
+        tier: normalizeSponsorTier(pick(sp, ["type", "tier", "category", "sponsor_reputation"], "secondary")),
+        eligible: sponsorEligibility(sp).eligible,
+      }))
+      .filter(({ sp, tier, eligible }) => {
+        if (typeFilter !== "all" && tier !== typeFilter) return false;
+        if (offerFilter === "available" && !eligible) return false;
+        if (offerFilter === "historical" && sp.generated) return false;
+        if (offerFilter === "partners" && !sp.generated) return false;
+        return true;
+      })
+      .sort((a, b) => Number(b.eligible) - Number(a.eligible) || annualOf(b.sp) - annualOf(a.sp))
+      .map(({ sp }) => sp);
+  }, [catalog, typeFilter, offerFilter, sponsorEligibility]);
 
   const loadCatalog = useCallback(async () => {
     try {
@@ -702,8 +723,23 @@ function SponsorsTab({ sponsors }) {
               <option value="pending">Pending</option>
               <option value="terminated">Terminated</option>
             </select>
+            <select
+              value={offerFilter}
+              onChange={(e) => setOfferFilter(e.target.value)}
+              title="Filters the offers found with Find sponsors"
+              className="border border-white/10 bg-[#191c26] text-slate-100 rounded px-2 py-1"
+            >
+              <option value="all">All offers</option>
+              <option value="available">Can sign now</option>
+              <option value="historical">Historical sponsors</option>
+              <option value="partners">Market partners</option>
+            </select>
             <div className="text-sm text-slate-400">
               {filtered.length} sponsors • Main {activeMains.length}/1 • Secondary {activeSeconds.length}/3 • Commercial Score <strong>{commercialScore}/100</strong>
+              <div className="text-xs text-slate-500">
+                Reputation {Math.round((commercialProfile.reputation ?? 0) * 100)} · board expectation {Math.round((commercialProfile.prestige ?? 0) * 100)}
+                {commercialProfile.position ? ` · P${commercialProfile.position} in the championship` : ""}
+              </div>
             </div>
           </div>
           <div className="flex-1" />
@@ -789,9 +825,9 @@ function SponsorsTab({ sponsors }) {
       {catalog && (
         <Card className="!bg-[#12141c] !border-white/10 !text-slate-100">
           <CardContent className="p-0">
-            {catalog.length === 0 ? (
+            {visibleCatalog.length === 0 ? (
               <div className="p-4 text-sm text-slate-400">
-                No available sponsors (check slot limits or year activity).
+                No sponsors match these filters (check slot limits or the offer filter).
               </div>
             ) : (
               <table className="w-full text-sm">
@@ -799,6 +835,7 @@ function SponsorsTab({ sponsors }) {
                   <tr className="text-left">
                     <th className="px-3 py-2">Sponsor</th>
                     <th className="px-3 py-2">Type</th>
+                    <th className="px-3 py-2">Tier</th>
                     <th className="px-3 py-2">Active (years)</th>
                     <th className="px-3 py-2 text-right">Monthly</th>
                     <th className="px-3 py-2 text-right">Annual (info)</th>
@@ -809,7 +846,7 @@ function SponsorsTab({ sponsors }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {catalog.map((sp) => {
+                  {visibleCatalog.map((sp) => {
                     const t = normalizeSponsorTier(pick(sp, ["type", "tier", "category", "sponsor_reputation"], "secondary"));
                     const slotBlocked =
                       (t === "main" && !canAddMain) || (t !== "main" && !canAddSecondary);
@@ -830,6 +867,7 @@ function SponsorsTab({ sponsors }) {
                       <tr key={String(pick(sp, ["sponsor_id", "id", "name"]))} className="border-t border-white/10">
                         <td className="px-3 py-2">{String(pick(sp, ["sponsor_name", "name"]))}</td>
                         <td className="px-3 py-2">{titleCase(t)}</td>
+                        <td className="px-3 py-2 text-slate-300">{sp.generated ? titleCase(sp.market_tier || "partner") : "Historical"}</td>
                         <td className="px-3 py-2">
                           {from}–{to}
                         </td>
