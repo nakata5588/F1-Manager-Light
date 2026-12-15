@@ -13,6 +13,13 @@ import {
 } from "../src/domain/teamEconomy.js";
 import { aiDevelopmentAllowance, aiEconomyDue, applyAIEconomy } from "../src/engine/AIEconomyEngine.js";
 import { applyEconomyTick } from "../src/engine/EconomyEngine.js";
+import {
+  aiSponsorSignings,
+  generatedSponsorOffers,
+  sponsorEligibility,
+  sponsorEraScale,
+  sponsorMarketOffers,
+} from "../src/domain/sponsorMarket.js";
 
 const CALENDAR=[
   {round:1,race_date:"1980-03-02"},
@@ -52,8 +59,8 @@ function world(overrides={}){
     ],
     sponsorsContracts:[
       {year:1980,team_id:"P",sponsor_id:"sp_p",sponsor_name:"Player Oil",start_year:1980,end_year:1981,anual_income:1_440_000,cash_upfront:240_000,monthly_fee:100_000,penalties:"-10% if no points"},
-      {year:1980,team_id:"A",sponsor_id:"sp_a",sponsor_name:"AI Tobacco",start_year:1980,end_year:1980,duration_years:1,anual_income:3_600_000,cash_upfront:{result:600_000},monthly_fee:{result:250_000},objective_type:"performance",penalties:"-20% if no wins",bonus_win:100_000,bonus_podium:40_000,bonus_championship:500_000},
-      {year:1980,team_id:"B",sponsor_id:"sp_b",sponsor_name:"AI Beer",start_year:1980,end_year:1980,anual_income:600_000,objective_type:"branding",penalties:"none"},
+      {year:1980,team_id:"A",sponsor_id:"sp_a",sponsor_name:"AI Tobacco",tier:"major",start_year:1980,end_year:1980,duration_years:1,anual_income:3_600_000,cash_upfront:{result:600_000},monthly_fee:{result:250_000},objective_type:"performance",penalties:"-20% if no wins",bonus_win:100_000,bonus_podium:40_000,bonus_championship:500_000},
+      {year:1980,team_id:"B",sponsor_id:"sp_b",sponsor_name:"AI Beer",tier:"major",start_year:1980,end_year:1980,anual_income:600_000,objective_type:"branding",penalties:"none"},
     ],
     aiTechnicalWorld:{version:1,teams:{
       A:{team_id:"A",budget:3_000_000,initial_budget:3_000_000,economy:{season_year:1980,opening_budget:3_000_000},finance_log:[]},
@@ -255,4 +262,63 @@ test("AI teams renew expiring sponsors at a value that follows the season",()=>{
   assert.equal(p.start_year,1980);
   const ended=sponsorContractsForNewSeason(gs,1982);
   assert.ok(!ended.some((sp)=>sp.sponsor_id==="sp_p"));
+});
+
+test("every season has a sponsor market, scaled to the era",()=>{
+  for(const year of [1955,1980,1995,2010]){
+    const offers=generatedSponsorOffers({activeYear:year,sponsorsContracts:[]},year);
+    assert.ok(offers.filter((sp)=>sp.type==="main").length>=15);
+    assert.ok(offers.filter((sp)=>sp.type==="secondary").length>=10);
+    // A weak team (Commercial Score 30) always finds a main and a secondary deal.
+    assert.ok(offers.some((sp)=>sp.type==="main"&&sponsorEligibility(sp,30).eligible));
+    assert.ok(offers.some((sp)=>sp.type==="secondary"&&sponsorEligibility(sp,30).eligible));
+  }
+  const value=(year)=>Math.max(...generatedSponsorOffers({},year).map((sp)=>sp.anual_income));
+  assert.ok(value(1995)>value(1980)*2);
+  assert.ok(value(1955)<value(1980)/3);
+  // Seasons with team budgets use them: a 24M median doubles the 1980 values.
+  const rich={teamBrands:[1,2,3,4,5].map((i)=>({team_id:`t${i}`,year:1980,starting_budget:24_000_000}))};
+  assert.equal(sponsorEraScale(rich,1980),2);
+});
+
+test("the market drops catalogue rows without terms and sponsors other teams hold",()=>{
+  const catalog=[
+    {sponsor_id:"real",sponsor_name:"Real",sponsor_reputation:"Main",start_year:1975,end_year:1990,anual_income:1_500_000,objective_type:"wins"},
+    {sponsor_id:"empty",sponsor_name:"No terms"},
+    {sponsor_id:"held",sponsor_name:"Held",start_year:1975,end_year:1990,anual_income:900_000},
+  ];
+  const gs={activeYear:1985,sponsorsContracts:[{team_id:"X",sponsor_id:"held",start_year:1985,end_year:1985}]};
+  const ids=sponsorMarketOffers(catalog,gs).map((sp)=>sp.sponsor_id);
+  assert.ok(ids.includes("real"));
+  assert.ok(!ids.includes("empty"));
+  assert.ok(!ids.includes("held"));
+  assert.ok(ids.some((id)=>id.startsWith("gen_1985_")));
+});
+
+test("AI teams with no sponsors sign partners from the market",()=>{
+  const gs=world({
+    activeYear:1995,
+    currentDateISO:"1995-01-01",
+    sponsorsContracts:[],
+    teamBrands:[],
+    teamEngines:[],
+    calendar:[{round:1,race_date:"1995-03-02"}],
+    contracts:[],
+    staffContracts:[],
+  });
+  const direct=aiSponsorSignings(gs,"A",1995);
+  assert.equal(direct.filter((sp)=>sp.type==="main").length,1);
+  assert.equal(direct.filter((sp)=>sp.type==="secondary").length,2);
+
+  const next=applyAIEconomy(gs);
+  const signed=next.sponsorsContracts.filter((sp)=>sp.team_id==="A");
+  assert.equal(signed.length,3);
+  // The two AI teams never share a sponsor.
+  const ids=next.sponsorsContracts.map((sp)=>sp.sponsor_id);
+  assert.equal(new Set(ids).size,ids.length);
+  // Upfronts are paid on the same day.
+  assert.ok(next.aiTechnicalWorld.teams.A.finance_log.some((row)=>row.category==="Sponsor - Upfront"));
+  // Once a season only.
+  const again=applyAIEconomy({...next,currentDateISO:"1995-01-02"});
+  assert.equal(again.sponsorsContracts.length,next.sponsorsContracts.length);
 });

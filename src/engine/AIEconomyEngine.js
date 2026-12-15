@@ -26,6 +26,7 @@ import {
   teamSponsorContracts,
   teamStartingBudget,
 } from "../domain/teamEconomy.js";
+import { aiSponsorSignings, takenSponsorIds } from "../domain/sponsorMarket.js";
 
 const text=(value)=>String(value??"");
 const num=(value,fallback=0)=>{
@@ -69,6 +70,7 @@ function account(state){
     upfronts_paid:rows(acc.upfronts_paid),
     seasons_closed:rows(acc.seasons_closed),
     season:acc.season||null,
+    sponsor_market_year:acc.sponsor_market_year??null,
     history:rows(acc.history),
     support_total:num(acc.support_total,0),
   };
@@ -327,6 +329,7 @@ function ownerSupport(gs,teamId,state,acc,today,year){
 function teamDue(gs,teamId,state,today,year){
   if(!state?.economy?.operating)return true;
   const acc=account(state);
+  if(Number(acc.sponsor_market_year)!==Number(year))return true;
   if(isLastDayOfMonth(today)&&!acc.months_closed.includes(today.slice(0,7)))return true;
   if(seasonResults(gs,year).some((result)=>!acc.results_credited.includes(resultKey(result))))return true;
   if(seasonIsComplete(gs,year)&&!acc.seasons_closed.includes(Number(year)))return true;
@@ -350,17 +353,31 @@ export function applyAIEconomy(gs){
   const year=Number(gs?.activeYear)||Number(today.slice(0,4));
   const teams={...gs.aiTechnicalWorld.teams};
   let changed=false;
+  let sponsorsContracts=null;
+  let taken=null;
 
   for(const teamId of aiTeamIds(gs)){
     const before=teams[teamId];
     if(!teamDue(gs,teamId,before,today,year))continue;
     const acc=account(before);
-    let state=openAccount(gs,teamId,before,acc,today);
-    state=payUpfronts(gs,teamId,state,acc,today,year);
-    state=creditRaces(gs,teamId,state,acc,today,year);
-    if(isLastDayOfMonth(today))state=closeMonth(gs,teamId,state,acc,today,year);
-    state=closeSeason(gs,teamId,state,acc,today,year);
-    state=ownerSupport(gs,teamId,state,acc,today,year);
+
+    // Once a season, a team with no main sponsor goes to the market. Outside
+    // the historical catalogue's eras this is where AI teams find their money.
+    if(Number(acc.sponsor_market_year)!==Number(year)){
+      const current={...gs,sponsorsContracts:sponsorsContracts||rows(gs?.sponsorsContracts)};
+      taken=taken||takenSponsorIds(current,year);
+      const signed=aiSponsorSignings(current,teamId,year,{taken});
+      if(signed.length)sponsorsContracts=[...(sponsorsContracts||rows(gs?.sponsorsContracts)),...signed];
+      acc.sponsor_market_year=Number(year);
+    }
+    const view=sponsorsContracts?{...gs,sponsorsContracts}:gs;
+
+    let state=openAccount(view,teamId,before,acc,today);
+    state=payUpfronts(view,teamId,state,acc,today,year);
+    state=creditRaces(view,teamId,state,acc,today,year);
+    if(isLastDayOfMonth(today))state=closeMonth(view,teamId,state,acc,today,year);
+    state=closeSeason(view,teamId,state,acc,today,year);
+    state=ownerSupport(view,teamId,state,acc,today,year);
     state={
       ...state,
       operating_account:acc,
@@ -375,7 +392,11 @@ export function applyAIEconomy(gs){
   }
 
   if(!changed)return gs;
-  return {...gs,aiTechnicalWorld:{...gs.aiTechnicalWorld,teams}};
+  return {
+    ...gs,
+    ...(sponsorsContracts?{sponsorsContracts}:{}),
+    aiTechnicalWorld:{...gs.aiTechnicalWorld,teams},
+  };
 }
 
 /**
