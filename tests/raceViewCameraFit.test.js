@@ -37,3 +37,27 @@ test("fit centres the circuit in the space left free by HUD panels",()=>{
   const xs=tall.map(([x,y])=>worldToScreen(view,1600,900,x,y)[0]);
   assert.ok(Math.min(...xs)>=300);
 });
+
+test("grass beyond the scenery is one baked bitmap, drawn only outside the scenery",async()=>{
+  const { TrackTileRenderer }=await import("../src/raceview/tileRenderer.js");
+  const ren=new TrackTileRenderer({bounds:{minX:0,minY:0,maxX:1000,maxY:500}},{useWorkers:false});
+  const baked={canvas:{width:100,height:100},ppm:.1,area:{x:-750,y:-750,w:2500,h:2000}};
+  ren.backdrop=baked;
+  const calls=[];
+  const ctx={drawImage:(...args)=>calls.push(args),fillRect:()=>calls.push(["fill"]),set fillStyle(_value){}};
+  // A view 200 m wider than the scenery on each side: two strips, two blits.
+  ren.drawBackdrop(ctx,-200,100,1400,300,1);
+  assert.equal(calls.length,2);
+  assert.deepEqual(calls[0].slice(5),[0,0,200,300]);
+  assert.deepEqual(calls[1].slice(5),[1200,0,200,300]);
+  // Inside the scenery nothing is drawn, and the bitmap is never rebuilt.
+  calls.length=0;
+  ren.drawBackdrop(ctx,100,100,500,300,1);
+  assert.equal(calls.length,0);
+  assert.equal(ren.backdrop,baked);
+  // Per-frame drawing never paints the pattern layers itself.
+  const fs=await import("node:fs/promises");
+  const source=await fs.readFile(new URL("../src/raceview/tileRenderer.js",import.meta.url),"utf8");
+  const perFrame=source.slice(source.indexOf("drawAxisAligned(ctx,"),source.indexOf("warm(centres"));
+  assert.equal(perFrame.includes("paintGroundBackdrop("),false);
+});

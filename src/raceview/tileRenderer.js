@@ -23,6 +23,12 @@ const TILE_PX=384;
 const BLEED_PX=2;
 const MAX_TILES=220;
 const OVERVIEW_MAX_PX=2600;
+// The grass beyond the painted scenery is baked once per world into one
+// bitmap of at most this size, covering the scenery plus this share of its
+// size on every side (a turned or zoomed-out camera can see past it).
+const BACKDROP_MAX_PX=2560;
+const BACKDROP_MARGIN=0.75;
+const BACKDROP_FILL="#6f9a3c";
 // UI-thread fallback: at most this many new tiles / this long per frame.
 const NEW_TILES_PER_FRAME=3;
 const NEW_TILE_BUDGET_MS=6;
@@ -78,6 +84,7 @@ export class TrackTileRenderer{
     this.tiles=new Map();
     this.overview=null;
     this.overviewPpm=0;
+    this.backdrop=null;
     this.workers=[];
     this.inFlight=new Map(); // key -> worker index
     this.wanted=[];          // [key, level, tx, ty] in priority order, this frame
@@ -135,6 +142,7 @@ export class TrackTileRenderer{
     for(const tile of this.tiles.values())releaseTile(tile);
     this.tiles.clear();
     this.overview=null;
+    this.backdrop=null;
   }
 
   evict(){
@@ -155,6 +163,58 @@ export class TrackTileRenderer{
     paintTrackWorld(canvas.getContext("2d"),this.world,{x:b.minX,y:b.minY,w,h},ppm,{minTrackPx:this.minTrackPx,drawGrid:false});
     this.overview=canvas;
     this.overviewPpm=ppm;
+  }
+
+  // Lazily bake the grass that continues the ground past the painted scenery.
+  // Painting it every frame (three full-screen pattern fills) made the turned
+  // FIT view several times slower to draw; one bitmap is drawn as one blit.
+  ensureBackdrop(){
+    if(this.backdrop)return;
+    const b=this.world.bounds;
+    const w=b.maxX-b.minX,h=b.maxY-b.minY;
+    const margin=Math.max(w,h)*BACKDROP_MARGIN;
+    const area={x:b.minX-margin,y:b.minY-margin,w:w+2*margin,h:h+2*margin};
+    const ppm=Math.min(this.overviewPpm||Infinity,BACKDROP_MAX_PX/area.w,BACKDROP_MAX_PX/area.h);
+    const canvas=makeCanvas(Math.max(1,Math.ceil(area.w*ppm)),Math.max(1,Math.ceil(area.h*ppm)));
+    const ctx=canvas.getContext("2d");
+    ctx.fillStyle=BACKDROP_FILL;
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    paintGroundBackdrop(ctx,this.world,area,ppm);
+    this.backdrop={canvas,ppm,area};
+  }
+
+  // Grass for the parts of a view {x0, y0, viewW, viewH} (metres) outside the
+  // painted scenery, from the baked bitmap. Only the strips outside the
+  // scenery are drawn; the scenery itself is drawn over the rest.
+  drawBackdrop(ctx,x0,y0,viewW,viewH,ppm){
+    this.ensureBackdrop();
+    const {canvas,ppm:bp,area}=this.backdrop;
+    const b=this.world.bounds;
+    const x1=x0+viewW,y1=y0+viewH;
+    const strips=[];
+    if(y0<b.minY)strips.push([x0,y0,x1,Math.min(y1,b.minY)]);
+    if(y1>b.maxY)strips.push([x0,Math.max(y0,b.maxY),x1,y1]);
+    const my0=Math.max(y0,b.minY),my1=Math.min(y1,b.maxY);
+    if(my1>my0){
+      if(x0<b.minX)strips.push([x0,my0,Math.min(x1,b.minX),my1]);
+      if(x1>b.maxX)strips.push([Math.max(x0,b.maxX),my0,x1,my1]);
+    }
+    for(const [ax,ay,bx,by] of strips){
+      if(!(bx>ax&&by>ay))continue;
+      // Beyond even the baked area: the grass's base colour.
+      if(ax<area.x||ay<area.y||bx>area.x+area.w||by>area.y+area.h){
+        ctx.fillStyle=BACKDROP_FILL;
+        ctx.fillRect((ax-x0)*ppm,(ay-y0)*ppm,(bx-ax)*ppm,(by-ay)*ppm);
+      }
+      const cx0=Math.max(ax,area.x),cy0=Math.max(ay,area.y);
+      const cx1=Math.min(bx,area.x+area.w),cy1=Math.min(by,area.y+area.h);
+      if(!(cx1>cx0&&cy1>cy0))continue;
+      ctx.drawImage(
+        canvas,
+        (cx0-area.x)*bp,(cy0-area.y)*bp,(cx1-cx0)*bp,(cy1-cy0)*bp,
+        (cx0-x0)*ppm,(cy0-y0)*ppm,(cx1-cx0)*ppm,(cy1-cy0)*ppm
+      );
+    }
   }
 
   static levelFor(ppm){
@@ -248,7 +308,7 @@ export class TrackTileRenderer{
     if(x0<b.minX||y0<b.minY||x0+viewW>b.maxX||y0+viewH>b.maxY){
       // The view reaches past the painted scenery: carry on with plain grass
       // so the circuit never sits in an empty band.
-      paintGroundBackdrop(ctx,this.world,{x:x0,y:y0,w:viewW,h:viewH},ppm);
+      this.drawBackdrop(ctx,x0,y0,viewW,viewH,ppm);
     }
     const s=ppm/this.overviewPpm;
     // Only the visible part of the overview bitmap is drawn (source rect), so

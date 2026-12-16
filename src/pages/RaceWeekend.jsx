@@ -195,12 +195,15 @@ export default function RaceWeekend(){
   const lastObservedWeather=lastCompletedQualifyingSession
     ?weekendWeather?.sessions?.[String(lastCompletedQualifyingSession.id)]
     :null;
-  const strategyTeamForecast=teamRaceForecast(gs,{
+  // The Strategy window's data is only built while that window is open: during
+  // the race the page renders on every engine update, many times a second.
+  const strategyOpen=activeWindow==="strategy";
+  const strategyTeamForecast=strategyOpen?teamRaceForecast(gs,{
     currentLap:0,
     currentWeather:null,
     totalLaps:raceStrategy?.track_snapshot?.laps,
-  });
-  const strategyRaceForecast=raceForecastForTeam(gs,playerTeamId);
+  }):null;
+  const strategyRaceForecast=strategyOpen?raceForecastForTeam(gs,playerTeamId):null;
   const activeQualifyingForecast=weekendWeather?.forecast?.[String(activeSession?.id||"")]||null;
   const activeQualifyingWeather=weekendWeather?.sessions?.[String(activeSession?.id||"")]||null;
   const practiceTrackInputs=weekend?.practice?.track_profile?.inputs||{};
@@ -372,13 +375,13 @@ export default function RaceWeekend(){
     {position:Number(row?.position??index+1),points:Number(row?.points??0)},
   ]));
   const entrantIds=new Set(confirmedEntrants.map((row)=>String(row.driver_id)));
-  const strategyFormLeaders=confirmedEntrants.map((entry)=>({
+  const strategyFormLeaders=!strategyOpen?[]:confirmedEntrants.map((entry)=>({
     driver_id:String(entry.driver_id),
     form:driverFormSnapshot(gs,entry.driver_id),
   })).filter((row)=>Number.isFinite(Number(row.form?.score)))
     .sort((a,b)=>Number(b.form.score)-Number(a.form.score))
     .slice(0,3);
-  const qualifyingOverperformers=classification.map((row)=>{
+  const qualifyingOverperformers=!strategyOpen?[]:classification.map((row)=>{
     const form=driverFormSnapshot(gs,row.driver_id);
     const expected=Number(form?.entries?.[0]?.expected_finish);
     const position=Number(row?.position);
@@ -392,7 +395,7 @@ export default function RaceWeekend(){
     .sort((a,b)=>b.delta-a.delta)
     .slice(0,3);
   const gpWinnerCounts=new Map();
-  for(const result of gs?.results||[]){
+  for(const result of strategyOpen?(gs?.results||[]):[]){
     const sameGp=String(result?.gp_id||"")===String(weekend?.gp_id||"")
       ||String(result?.name||result?.gp_name||"").toLowerCase()===String(weekend?.gp_name||"").toLowerCase();
     if(!sameGp)continue;
@@ -404,7 +407,7 @@ export default function RaceWeekend(){
     .map(([driver_id,wins])=>({driver_id,wins}))
     .sort((a,b)=>b.wins-a.wins)
     .slice(0,3);
-  const strategyForecastWindows=forecastRaceWindows(strategyRaceForecast,raceStrategy?.track_snapshot?.laps);
+  const strategyForecastWindows=strategyOpen?forecastRaceWindows(strategyRaceForecast,raceStrategy?.track_snapshot?.laps):[];
 
   const terminalWeekend=["results","completed"].includes(String(weekend?.phase));
   const windowTabs=[
@@ -584,15 +587,15 @@ export default function RaceWeekend(){
     <QualifyingPanels {...{activeQualifyingForecast,activeQualifyingWeather,activeSession,activeWindow,busy,classification,completedQualifyingSessions,confirmedEntrants,continueRaceWeekend,drivers,gs,lastCompletedQualifyingSession,perform,playerEntrants,playerTeamId,practiceTrackInputs,qualifyingCutoff,qualifyingSessions,runQualifying,teams,weekend}}/>
     {(weekend.phase==="grid_ready"||weekend.phase==="race")&&(
       <div className="grid gap-4">
-        <QualifyingRecapPanel {...{activeWindow,classification,confirmedEntrants,drivers,playerTeamId,qualifyingCutoff,startingGridRows,teams}}/>
+        {activeWindow==="qualifying"&&<QualifyingRecapPanel {...{activeWindow,classification,confirmedEntrants,drivers,playerTeamId,qualifyingCutoff,startingGridRows,teams}}/>}
 
-        <RaceStrategyPanel {...{activeWindow,classification,constructorStandingById,driverStandingById,drivers,gs,lastObservedWeather,playerEntrants,playerTeamId,practiceTrackInputs,previousGpWinners,qualifyingOverperformers,raceStrategy,setRaceStrategy,strategyForecastWindows,strategyFormLeaders,strategyRaceForecast,strategyTeamForecast,teams}}/>
+        {strategyOpen&&<RaceStrategyPanel {...{activeWindow,classification,constructorStandingById,driverStandingById,drivers,gs,lastObservedWeather,playerEntrants,playerTeamId,practiceTrackInputs,previousGpWinners,qualifyingOverperformers,raceStrategy,setRaceStrategy,strategyForecastWindows,strategyFormLeaders,strategyRaceForecast,strategyTeamForecast,teams}}/>}
 
 
         <RaceLivePanel {...{activeControlNotice,activeWindow,busy,cancelLiveCommand,canonicalRaceView,canonicalRedFlagLifecycle,canonicalRestartGridRows,canonicalRestartMonitor,drivers,gs,liveRows,liveTeamForecast,playerEntrants,playerTeamId,perform,racePlaybackSpeed,racePlaying,raceStrategy,raceViewModel,repairRedFlagDamage,selectedLiveDriverId,selectedPlayerEntry,setLiveCommand,setRedFlagStrategy,setRedFlagTyre,setSelectedLiveDriverId,teams,weekend}}/>
         <RaceFeedPanel {...{activeWindow,allRaceEvents,drivers,gs,liveRows,openRaceEvent,raceFeedGroups,raceViewModel,teams,weekend}}/>
         <RaceTimingPanel {...{activeWindow,drivers,gs,liveBestSectors,liveRows,liveTimingMode,playerTeamId,raceViewModel,selectedLiveDriverId,setLiveTimingMode,setSelectedLiveDriverId,teams,weekend}}/>
-        <RaceGridPanel {...{activeWindow,busy,continueRaceWeekend,dnqRows,driverStandingById,drivers,gs,perform,playerTeamId,raceStrategy,raceViewModel,startLiveRace,startingGridRows,teams,weekend}}/>
+        {activeWindow==="grid"&&<RaceGridPanel {...{activeWindow,busy,continueRaceWeekend,dnqRows,driverStandingById,drivers,gs,perform,playerTeamId,raceStrategy,raceViewModel,startLiveRace,startingGridRows,teams,weekend}}/>}
       </div>
     )}
 
