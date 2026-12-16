@@ -30,6 +30,17 @@ export function createRaceWeekendActions(set, get) {
       return next?.raceWeekendState?.race_strategy||null;
     },
 
+    /** Parc fermé setup trim (2003 on): before qualifying, or the race trim after it. */
+    setRaceWeekendSetupTrim: async (driverId,trim) => {
+      const gs=get().gameState;
+      const mod=await import("@/domain/parcFerme.js");
+      const next=mod.setSetupTrim(gs,{driverId,trim});
+      if(next===gs)return gs?.raceWeekendState||null;
+      set({gameState:next});
+      checkpointRaceWeekendState(next);
+      return next?.raceWeekendState||null;
+    },
+
     runManagedPracticeStint: async (driverId,minutes=10) => {
       const gs=get().gameState;
       const mod=await import("@/engine/RaceWeekendEngine");

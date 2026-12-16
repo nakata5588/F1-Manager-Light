@@ -7,7 +7,7 @@
 //     race           refuelling, tyre obligations, default pit plan
 //     raceControl    yellows, Safety Car, VSC, red flags and their procedures
 //     pit            refuelling service time
-//     setup          car setup controls teams may adjust
+//     setup          car setup controls teams may adjust, parc fermé
 //     finance        prize money, prize fund, salary ranges, sponsor scale
 //     contracts      contract length, buyouts, minimum driver age
 //     penalties      penalty rules in force
@@ -19,6 +19,7 @@
 // exists, and every era still has complete rules where it does not.
 
 import { championshipRuleForYear } from "./championshipRules.js";
+import { parcFermeApplies } from "./parcFerme.js";
 
 const text=(value)=>String(value??"");
 const unwrap=(value)=>(value&&typeof value==="object"&&"result" in value)?value.result:value;
@@ -429,7 +430,7 @@ export function seasonRules(gs,yearInput){
     race:seasonRaceRules(gs,year),
     raceControl:raceControlRulesForYear(year),
     pit:{refuel_service_s:pitRefuelServiceSecondsForYear(year)},
-    setup:{controls:setupControlsForYear(year)},
+    setup:{controls:setupControlsForYear(year),parc_ferme:parcFermeApplies(year)},
     finance:seasonFinancialRules(gs,year),
     contracts:seasonContractRules(gs,year),
     penalties:seasonPenaltyRules(gs,year),

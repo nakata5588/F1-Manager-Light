@@ -2,6 +2,7 @@
 import { driverCondition, fatiguePenalty } from "./driverRating.js";
 import { teamCarPerformance } from "./carPerformance.js";
 import { trackSensitiveUpgradeModifier } from "./carCharacteristics.js";
+import { setupTrimOffsets } from "./parcFerme.js";
 
 const clamp=(v,min=0,max=100)=>Math.max(min,Math.min(max,Number(v)||0));
 const n=(v,fb=50)=>{const x=Number(v);return Number.isFinite(x)?x:fb;};
@@ -133,7 +134,9 @@ export function combinedQualifyingPerformance({gs,driver,rating,teamId,wet=false
   // Car matters slightly more than driver over a single lap.
   const practice=practicePerformanceModifier(gs,driver?.driver_id,"qualifying");
   const trackFit=trackSensitiveUpgradeModifier(gs,{teamId,driverId:driver?.driver_id,gp,track}).modifier;
-  return driverScore*0.47+car.qualifying*0.53+wetMod+synergy+practice+trackFit;
+  // Parc fermé setup trim: car rating points, weighted like the car.
+  const trim=setupTrimOffsets(gs,driver?.driver_id).qualifying;
+  return driverScore*0.47+(car.qualifying+trim)*0.53+wetMod+synergy+practice+trackFit;
 }
 
 export function combinedRacePerformance({gs,driver,rating,teamId,wet=false,gp=null,track=null}){
@@ -143,5 +146,6 @@ export function combinedRacePerformance({gs,driver,rating,teamId,wet=false,gp=nu
   const synergy=teamSynergyModifier(gs);
   const practice=practicePerformanceModifier(gs,driver?.driver_id,"race");
   const trackFit=trackSensitiveUpgradeModifier(gs,{teamId,driverId:driver?.driver_id,gp,track}).modifier;
-  return driverScore*0.52+car.race*0.48+wetMod+synergy+practice+trackFit;
+  const trim=setupTrimOffsets(gs,driver?.driver_id).race;
+  return driverScore*0.52+(car.race+trim)*0.48+wetMod+synergy+practice+trackFit;
 }
