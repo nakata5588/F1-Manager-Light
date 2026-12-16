@@ -101,8 +101,22 @@ test("practice starts closer and gets further at a tested circuit",()=>{
   const fresh=run(0),tested=run(60);
   assert.ok(tested.setup_knowledge>fresh.setup_knowledge);
   assert.ok(tested.setup_quality>=fresh.setup_quality);
+  assert.ok(tested.qualifying_bonus>fresh.qualifying_bonus&&tested.race_bonus>fresh.race_bonus);
 
   const record=(testKnowledge)=>initialPracticeRecord({track:{year:2000}},{driverId:"D1"},{testKnowledge});
   assert.equal(record(0).knowledge,PRACTICE_BASE_KNOWLEDGE);
   assert.equal(record(55).knowledge,55);
+});
+
+test("incidents happen on about one test day in fourteen, independently each day",()=>{
+  let days=0,incidents=0,allThree=0;
+  for(let i=0;i<300;i++){
+    const gs={...career(),saveMeta:{seed:`incident-${i}`}};
+    const {report}=runPrivateTest(gs,{trackId:"tr_b",programmeId:"setup",days:3});
+    days+=3;incidents+=report.incidents;
+    if(report.incidents===3)allThree+=1;
+  }
+  const rate=incidents/days;
+  assert.ok(rate>0.03&&rate<0.12,`incident rate ${rate}`);
+  assert.ok(allThree<=2,`three incidents in three days ${allThree} times`);
 });

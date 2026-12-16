@@ -281,8 +281,9 @@ export function simulateCanonicalPractice(input={}){
       feedback:feedbackFor(final,target),
       // Managed stints earn only their proportional programme benefit;
       // repeated short runs cannot each grant a full-session bonus.
-      qualifying_bonus:round3(programme.qualifyingBonus*(0.62+0.38*num(input?.qualifyingRelevance,0.75))*stintFraction),
-      race_bonus:round3(programme.raceBonus*(0.62+0.38*num(input?.raceRelevance,0.75))*stintFraction),
+      // Circuit familiarity from private testing adds a little pace too.
+      qualifying_bonus:round3((programme.qualifyingBonus*(0.62+0.38*num(input?.qualifyingRelevance,0.75))+tested*0.8)*stintFraction),
+      race_bonus:round3((programme.raceBonus*(0.62+0.38*num(input?.raceRelevance,0.75))+tested*0.6)*stintFraction),
       reliability_bonus:0,
       reliability_diagnostic_bonus:programme.reliabilityBonus,
       mileage_factor:round3(programme.mileageFactor*stintFraction),

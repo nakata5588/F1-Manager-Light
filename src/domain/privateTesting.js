@@ -26,7 +26,7 @@ import { activeTestDriverContracts, testDriverDevelopmentProfile } from "./devel
 import { activeDriverContracts } from "./driverContracts.js";
 import { driverCondition } from "./driverRating.js";
 import { applyMentalStateDeltaToCondition, appendDriverMentalStateLog } from "./driverMentalState.js";
-import { hashSeed, getSaveSeed } from "../core/random.js";
+import { createRng, getSaveSeed } from "../core/random.js";
 
 const text=(value)=>String(value??"");
 const unwrap=(value)=>(value&&typeof value==="object"&&"result" in value)?value.result:value;
@@ -214,7 +214,9 @@ export function runPrivateTest(gs,{trackId,programmeId="setup",days=1,driverId=n
   const driverMultiplier=profile?num(profile.performanceMultiplier,1):1;
 
   // One incident chance per day: a costly repair and a lost half day.
-  const unit=(salt)=>hashSeed(`${getSaveSeed(gs)}:${testId}:${salt}`)/4294967296;
+  // createRng mixes the seed: a bare string hash of seeds that differ only
+  // in the last character gives nearly the same number for every day.
+  const unit=(salt)=>createRng(`${getSaveSeed(gs)}:${testId}:${salt}`).next();
   let incidents=0;
   for(let day=0;day<availability.days;day++)if(unit(`incident:${day}`)<0.07)incidents+=1;
   const effectiveDays=availability.days-incidents*0.5;
