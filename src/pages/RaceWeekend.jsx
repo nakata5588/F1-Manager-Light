@@ -24,6 +24,7 @@ import RaceTimingPanel from "./raceWeekend/RaceTimingPanel.jsx";
 import RaceGridPanel from "./raceWeekend/RaceGridPanel.jsx";
 import ClassificationPanel from "./raceWeekend/ClassificationPanel.jsx";
 import RaceEventModal from "./raceWeekend/RaceEventModal.jsx";
+import ParcFermePanel from "./raceWeekend/ParcFermePanel.jsx";
 
 export default function RaceWeekend(){
   const navigate=useNavigate();
@@ -34,6 +35,7 @@ export default function RaceWeekend(){
   const repairManagedCar=useGame((s)=>s.repairManagedPracticeCar);
   const setPracticeProgramme=useGame((s)=>s.setRaceWeekendPracticeProgramme);
   const setRaceStrategy=useGame((s)=>s.setRaceWeekendStrategy);
+  const setRaceWeekendSetupTrim=useGame((s)=>s.setRaceWeekendSetupTrim);
   const runQualifying=useGame((s)=>s.completeRaceWeekendQualifying);
   const runRace=useGame((s)=>s.completeRaceWeekendRace);
   const startLiveRace=useGame((s)=>s.startRaceWeekendLiveRace);
@@ -582,6 +584,15 @@ export default function RaceWeekend(){
     </nav>
 
     <OverviewPanel {...{activeWindow,weatherObserved,weatherSessionRows,weekend,weekendWeather}}/>
+    {(activeWindow==="practice"||activeWindow==="qualifying"||activeWindow==="strategy")&&<ParcFermePanel
+      busy={busy}
+      drivers={drivers}
+      gs={gs}
+      mode={activeWindow==="strategy"?"post":"pre"}
+      playerEntrants={playerEntrants}
+      setSetupTrim={(id,trim)=>perform(()=>setRaceWeekendSetupTrim(id,trim))}
+      weekend={weekend}
+    />}
     <PracticeLivePanel {...{activeWindow,busy,drivers,gs,perform,playerEntrants,practiceActiveDrivers,practiceClockOffsetSec,practiceClockRunning,practiceClockSpeed,practiceHistoryExpanded,repairManagedCar,runPractice,setPracticeActiveDrivers,setPracticeClockRunning,setPracticeClockSpeed,setPracticeHistoryExpanded,setPracticeProgramme,teams,weekend}}/>
     <PracticeSummaryPanel {...{activeSession,activeWindow,busy,continueRaceWeekend,drivers,gs,playerPracticeResults,weekend}}/>
     <QualifyingPanels {...{activeQualifyingForecast,activeQualifyingWeather,activeSession,activeWindow,busy,classification,completedQualifyingSessions,confirmedEntrants,continueRaceWeekend,drivers,gs,lastCompletedQualifyingSession,perform,playerEntrants,playerTeamId,practiceTrackInputs,qualifyingCutoff,qualifyingSessions,runQualifying,teams,weekend}}/>

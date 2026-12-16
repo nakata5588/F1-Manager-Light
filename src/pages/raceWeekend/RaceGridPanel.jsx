@@ -64,7 +64,7 @@ export default function RaceGridPanel({
                 :"—";
               const mine=String(row.team_id||"")===playerTeamId;
               return <tr className={"border-t border-white/5 "+(mine?"bg-amber-500/[0.10]":"")} key={row.driver_id}>
-                <td className="px-2 py-1 text-right font-semibold">P{row.grid}</td>
+                <td className="px-2 py-1 text-right font-semibold">{row.pit_lane_start?<span className="rounded bg-rose-500/15 px-1 text-[9px] font-bold text-rose-300" title="Broke parc fermé: starts from the pit lane">PIT</span>:<>P{row.grid}</>}</td>
                 <td className="px-2 py-1 text-right">P{row.qualifying_position??row.grid}</td>
                 <td className="px-2 py-1 font-medium">{mine?<span className="mr-1 text-amber-300">●</span>:null}{driverName(drivers,row.driver_id)}</td>
                 <td className="px-2 py-1">
@@ -76,7 +76,7 @@ export default function RaceGridPanel({
                 <td className="px-2 py-1 text-center"><span className={"inline-flex min-w-12 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold "+tyreTone(compound)}><TyreCompoundBadge compound={compound} compact/></span></td>
                 <td className="px-2 py-1 text-right font-mono">{formatLapTime(row.best_time_ms)}</td>
                 <td className="px-2 py-1 text-right">{(()=>{const standing=driverStandingById.get(String(row.driver_id));return standing?<><span>P{standing.position}</span><span className="ml-1 text-[9px] text-slate-500">{standing.points}p</span></>:"—";})()}</td>
-                <td className="px-2 py-1 text-right">{Number(row.penalty_places||0)>0?"+"+row.penalty_places:"—"}</td>
+                <td className="px-2 py-1 text-right">{row.pit_lane_start?<span className="text-rose-300">Parc fermé</span>:Number(row.penalty_places||0)>0?"+"+row.penalty_places:"—"}</td>
               </tr>;
             })}
           </tbody>
