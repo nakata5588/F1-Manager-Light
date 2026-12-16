@@ -1,7 +1,9 @@
 // src/domain/teamEconomy.js
 // Shared money rules for every team, player and AI alike: sponsor income and
 // objectives, running costs (salaries, facilities, engine supply), race prize
-// money and the end-of-season constructors' prize fund.
+// money and the constructors' fund (at the end of the season up to 1979,
+// as commercial rights paid through the next season from 1981:
+// commercialRights.js).
 //
 // Reference: F1 Manager and Motorsport Manager. AI teams live under the same
 // rules as the player, prize money follows the results and the constructors'
@@ -10,6 +12,7 @@
 import { isDriverContract } from "./contractRoles.js";
 import { contractActiveForYear, preferLiveRows } from "./liveContracts.js";
 import { seasonFinancialRules } from "./seasonRules.js";
+import { commercialRightsForSeason, constructorsFundShare } from "./commercialRights.js";
 
 const text=(value)=>String(value??"");
 const unwrap=(value)=>(value&&typeof value==="object"&&"result" in value)?value.result:value;
@@ -172,12 +175,7 @@ export function constructorsPrizeFund(gs,year){
 
 /** Prize for a constructors' position: geometric steps from the top share to the last. */
 export function constructorsPrizeMoney(gs,year,position,fieldSize){
-  const {top,last}=constructorsPrizeFund(gs,year);
-  const size=Math.max(1,Math.round(Number(fieldSize)||1));
-  const pos=Math.max(1,Math.min(size,Math.round(Number(position)||size)));
-  if(size===1)return Math.round(top);
-  const ratio=Math.pow(Math.max(1,last)/Math.max(1,top),(pos-1)/(size-1));
-  return Math.round(top*ratio/1000)*1000;
+  return constructorsFundShare(gs,year,position,fieldSize);
 }
 
 /** Race prize money: per constructor point plus the win bonus (financial_rules). */
@@ -273,6 +271,8 @@ export function teamAnnualBudgetLines(gs,teamId,year){
   const maintenance=teamMaintenanceCost(gs,teamId,year);
   const engine=teamEngineSupplyCost(gs,teamId,year);
   const sponsorsMonthly=teamSponsorContracts(gs,teamId,year).reduce((sum,sp)=>sum+sponsorMonthlyFee(sp),0);
+  // TV and commercial rights (from 1981), paid monthly for last season's position.
+  const rights=commercialRightsForSeason(gs,teamId,year);
   return {
     drivers,
     staff,
@@ -281,18 +281,21 @@ export function teamAnnualBudgetLines(gs,teamId,year){
     fixedCosts:drivers+staff+maintenance+engine,
     sponsorsMonthly,
     sponsorsAnnual:sponsorsMonthly*12,
+    commercialRightsMonthly:rights.monthly,
+    commercialRightsAnnual:rights.annual,
   };
 }
 
 /**
  * Cash the team will lose on fixed costs before the season ends, after the
- * monthly sponsor fees: what the technical department must not spend.
+ * monthly sponsor fees and commercial rights: what the technical department
+ * must not spend.
  */
 export function projectedOperatingShortfall(gs,teamId,{year=gs?.activeYear,dateISO=gs?.currentDateISO}={}){
   const month=Number(text(dateISO).slice(5,7))||1;
   const monthsLeft=Math.max(0,12-month+1);
   const lines=teamAnnualBudgetLines(gs,teamId,year);
-  const monthlyNet=lines.sponsorsMonthly-lines.fixedCosts/12;
+  const monthlyNet=lines.sponsorsMonthly+lines.commercialRightsMonthly-lines.fixedCosts/12;
   return Math.max(0,Math.round(-monthlyNet*monthsLeft));
 }
 
