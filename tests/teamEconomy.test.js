@@ -151,7 +151,7 @@ test("AI teams earn race prize money and pay their drivers' bonuses",()=>{
   assert.equal(applyAIEconomy(gs).aiTechnicalWorld.teams.A.budget,a.budget);
 });
 
-test("the season close pays the prize fund, the title bonus and the sponsor penalties",()=>{
+test("the season close pays the title bonus and the sponsor penalties; the 1980 fund comes as 1981 commercial rights",()=>{
   let gs=applyAIEconomy(world());
   gs={
     ...gs,
@@ -168,8 +168,7 @@ test("the season close pays the prize fund, the title bonus and the sponsor pena
   };
   gs=applyAIEconomy(gs);
   const log=gs.aiTechnicalWorld.teams.A.finance_log;
-  const fund=log.find((row)=>row.category==="Prize Money - Constructors");
-  assert.equal(fund.amount,2_500_000);
+  assert.ok(!log.some((row)=>row.category==="Prize Money - Constructors"));
   assert.ok(log.some((row)=>row.category==="Sponsor - Bonus"&&row.amount===500_000));
   // No wins: the sponsor claws back 20% of 3.6M.
   assert.ok(log.some((row)=>row.category==="Sponsor - Penalty"&&row.amount===-720_000));
@@ -216,7 +215,7 @@ test("an upfront booked by the Finances page is not paid twice",()=>{
   assert.ok(!gs.financeLog.some((row)=>row.category==="Sponsor - Upfront"));
 });
 
-test("the player's season close: prize fund, own champion only and sponsor penalty",()=>{
+test("the player's season close: own champion only, sponsor penalty, 1981 commercial rights announced",()=>{
   const gs=applyEconomyTick(world({
     currentDateISO:"1980-05-05",
     currentRound:1,
@@ -233,8 +232,9 @@ test("the player's season close: prize fund, own champion only and sponsor penal
   const categories=gs.financeLog.map((row)=>row.category);
   // The champion drives for the AI: the player pays no championship bonus.
   assert.ok(!categories.includes("Driver Bonus - Championship"));
-  const fund=gs.financeLog.find((row)=>row.category==="Prize Money - Constructors");
-  assert.equal(fund.amount,constructorsPrizeMoney(gs,1980,2,3));
+  // The 1980 position is paid as commercial rights through 1981.
+  assert.ok(!gs.financeLog.some((row)=>row.category==="Prize Money - Constructors"));
+  assert.ok(gs.inbox.some((mail)=>new RegExp(`Commercial rights for 1981 \\(P2\\).*${constructorsPrizeMoney(gs,1981,2,3).toLocaleString("en-US")}`).test(mail.body)));
   // No points: the sponsor keeps 10% of 1.44M.
   assert.ok(gs.financeLog.some((row)=>row.category==="Sponsor - Penalty"&&row.amount===-144_000));
   assert.ok(gs.inbox.some((mail)=>/commercial review/.test(mail.subject)));
