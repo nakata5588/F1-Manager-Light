@@ -85,11 +85,12 @@ export function setPracticeCarSetup(state,carId,values){
   return changed?{...state,cars}:state;
 }
 
-/** Initial practice record for one of the player's cars. */
-export function initialPracticeRecord(state,car,{previous=null,seed="practice"}={}){
+/** Initial practice record for one of the player's cars (`testKnowledge`: from private testing). */
+export function initialPracticeRecord(state,car,{previous=null,seed="practice",testKnowledge=0}={}){
   const year=state?.track?.year??state?.year;
   const optimum=trackSetupOptimum(state?.track);
-  const knowledge=finite(previous?.knowledge,PRACTICE_BASE_KNOWLEDGE);
+  // Private testing at the circuit raises the knowledge the weekend starts with.
+  const knowledge=finite(previous?.knowledge,Math.max(PRACTICE_BASE_KNOWLEDGE,clamp(testKnowledge,0,100)));
   const proposal=engineerSetupProposal(optimum,year,{knowledge,seed:`${seed}:${car?.driverId}:${Math.round(knowledge)}`});
   return {
     driverId:car?.driverId,

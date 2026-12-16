@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 // Parc fermé (setup trims sealed for the race) runs with the setup tests.
 import "./parcFerme.test.js";
+// Private testing (circuit knowledge carried into practice).
+import "./privateTesting.test.js";
 import {
   engineerSetupProposal,
   setupControlsForYear,

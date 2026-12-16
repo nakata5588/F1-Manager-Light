@@ -220,13 +220,16 @@ export function simulateCanonicalPractice(input={}){
     const initial={};
     const final={};
     const stintFraction=entry?.stintMinutes?clamp(num(entry.stintMinutes)/60,0.01,1):1;
-    const progress=clamp(
+    // Circuit knowledge from private testing (player's team only): the first
+    // setup is closer and practice gets further.
+    const tested=clamp(num(entry?.trackTestKnowledge,0))/100;
+    const progress=Math.min(0.95,clamp(
       (0.28+(learning/100)*0.50)*programme.learningMultiplier,
       0.20,
       0.92
-    )*stintFraction;
+    )+tested*0.12)*stintFraction;
     for(const [key,targetValue] of Object.entries(target)){
-      const initialError=(rng.next()-0.5)*38;
+      const initialError=(rng.next()-0.5)*38*(1-tested*0.5);
       initial[key]=round1(clamp(entry?.priorSetup?.[key]??targetValue+initialError));
       // Each managed stint starts at the car's actual previous setup.
       // A fresh RNG sample is only used for an uninitialised car, not to
@@ -235,7 +238,7 @@ export function simulateCanonicalPractice(input={}){
     }
 
     const quality=setupQuality(final,target);
-    const baselineKnowledge=clamp(22+learning*0.52+programme.mileageFactor*12+(programme.id==="setup"?8:0));
+    const baselineKnowledge=clamp(22+learning*0.52+programme.mileageFactor*12+(programme.id==="setup"?8:0)+tested*30);
     const knowledge=entry?.stintMinutes
       ?round1(clamp(num(entry.priorKnowledge,0)+(100-num(entry.priorKnowledge,0))*baselineKnowledge/100*stintFraction))
       :round1(baselineKnowledge);

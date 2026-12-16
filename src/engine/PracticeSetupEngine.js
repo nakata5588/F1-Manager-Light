@@ -14,6 +14,7 @@ import {
   practiceProgramme,
   simulateCanonicalPractice,
 } from "../race2/core/PracticeSimulation.js";
+import { weekendTrackTestKnowledge } from "../domain/privateTesting.js";
 
 export { PRACTICE_PROGRAMMES, practiceProgramme };
 
@@ -142,6 +143,7 @@ export function simulatePracticeSession(gs,{gp={},selections={},driverIds=null,m
       conditionBefore:{...driverCondition(gs,driverId)},
       fatiguePerformancePenaltyBefore:fatiguePenalty(gs,driverId),
       reliabilityProfile:{...carReliabilityProfile(gs,teamId,driverId)},
+      trackTestKnowledge:teamId===playerTeamId?weekendTrackTestKnowledge(gs):0,
       ...(managedStint?{
         stintMinutes:managedStint.minutes,
         priorSetup:managedStint.priorSetup||null,
