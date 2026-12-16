@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useCallback } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import CommercialRightsCard from "@/components/home/CommercialRightsCard.jsx";
 import { useGame } from "@/state/GameStore";
 import { activeDriverContracts } from "@/domain/driverContracts";
 import { activeStaffContracts } from "@/domain/liveContracts";
@@ -374,6 +375,8 @@ function OverviewTab({ fin, cashflow, sponsors, salaries }) {
           </CardContent>
         </Card>
       </div>
+
+      <CommercialRightsCard />
     </>
   );
 }
