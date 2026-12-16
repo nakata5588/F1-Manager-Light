@@ -36,6 +36,7 @@ import {
   TyreGauge,
   formatGapMs,
 } from "./hud/SessionHud.jsx";
+import { weekendTrackTestKnowledge } from "../../domain/privateTesting.js";
 
 const CanvasTrackViewport=lazy(()=>import("../raceview/RaceViewCanvas.jsx").then((module)=>({default:module.CanvasTrackViewport})));
 
@@ -210,7 +211,7 @@ export default function LivePracticeSession({onActive=null}){
       const initial={};
       for(const car of state.cars){
         if(String(car.teamId)!==playerTeamId)continue;
-        const record=initialPracticeRecord(state,car,{previous:weekend?.car_setups?.[car.driverId],seed:sessionKey});
+        const record=initialPracticeRecord(state,car,{previous:weekend?.car_setups?.[car.driverId],seed:sessionKey,testKnowledge:weekendTrackTestKnowledge(gs)});
         initial[car.carId]=record;
         state=setPracticeCarSetup(state,car.carId,record.values);
         // The player's cars stay in the garage until sent out.

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { useGame } from "@/state/GameStore";
 import { buildManagementEvents, daysBetweenISO } from "@/domain/managementEvents";
 import { GrandPrixFlag } from "@/components/entity/GrandPrixFlag.jsx";
+import PrivateTestingPanel from "@/components/home/PrivateTestingPanel.jsx";
 
 const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -266,6 +267,8 @@ export default function CalendarPage() {
           </div>
         </aside>
       </div>
+
+      <PrivateTestingPanel />
     </div>
   );
 }
