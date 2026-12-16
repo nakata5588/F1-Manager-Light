@@ -2,6 +2,8 @@
 // historical entry, and the engineer's setup from driver feedback.
 import test from "node:test";
 import assert from "node:assert/strict";
+// TV and commercial rights run with the commercial tests.
+import "./commercialRights.test.js";
 
 import {
   COMMERCIAL_SCORE_FLOOR,

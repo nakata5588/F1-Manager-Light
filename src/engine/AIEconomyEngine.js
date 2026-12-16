@@ -2,8 +2,10 @@
 // Operating economy of the AI teams, under the same rules as the player:
 // sponsors pay monthly (plus the upfront on signing), drivers and staff are
 // paid every month, facilities and the engine supply cost money, races pay
-// prize money and sponsor/driver bonuses, and the end of the season brings the
-// constructors' prize fund plus sponsor bonuses or penalties.
+// prize money and sponsor/driver bonuses, and the end of the season brings
+// sponsor bonuses or penalties. The constructors' fund is paid at the end of
+// the season up to 1979, and from 1981 as commercial rights through the next
+// season (commercialRights.js).
 //
 // The AI's cash is aiTechnicalWorld.teams[id].budget, the same money its
 // technical department spends on development. A team that wins earns more and
@@ -27,6 +29,7 @@ import {
   teamStartingBudget,
 } from "../domain/teamEconomy.js";
 import { aiSponsorSignings, takenSponsorIds } from "../domain/sponsorMarket.js";
+import { commercialRightsApply, commercialRightsForSeason, commercialRightsLabel } from "../domain/commercialRights.js";
 
 const text=(value)=>String(value??"");
 const num=(value,fallback=0)=>{
@@ -95,7 +98,7 @@ function book(state,acc,{dateISO,year,category,desc,amount,sig}){
     ...season,
     income:season.income+(delta>0?delta:0),
     expense:season.expense+(delta<0?-delta:0),
-    prize_money:season.prize_money+(/^Prize/.test(category)&&delta>0?delta:0),
+    prize_money:season.prize_money+(/^(Prize|Commercial Rights)/.test(category)&&delta>0?delta:0),
     sponsors:season.sponsors+(/^Sponsor/.test(category)?delta:0),
     salaries:season.salaries+(/^Salar/.test(category)?-delta:0),
   };
@@ -173,8 +176,11 @@ function closeMonth(gs,teamId,state,acc,today,year){
   const sponsors=teamSponsorContracts(gs,teamId,year)
     .reduce((sum,sp)=>sum+sponsorMonthlyFee(sp),0);
   let next=state;
+  // TV and commercial rights (from 1981), for last season's position.
+  const rights=commercialRightsForSeason(gs,teamId,Number(month.slice(0,4))||year);
   const entries=[
     ["Sponsor - Monthly","Sponsor fees",sponsors],
+    ["Commercial Rights",rights.applies?`Commercial rights, ${commercialRightsLabel(rights)}`:"Commercial rights",rights.applies?rights.monthly:0],
     ["Salary - Driver","Driver salaries",-lines.drivers/12],
     ["Salary - Staff","Staff salaries",-lines.staff/12],
     ["Facilities - Maintenance","Facilities",-lines.maintenance/12],
@@ -251,7 +257,9 @@ function closeSeason(gs,teamId,state,acc,today,year){
   const metrics=teamSeasonMetrics(gs,teamId,year);
   let next=state;
 
-  if(metrics.constructorPosition){
+  // When next season pays commercial rights (from 1981), this position is
+  // paid through it instead of a season-end fund.
+  if(metrics.constructorPosition&&!commercialRightsApply(Number(year)+1)){
     next=book(next,acc,{
       dateISO:today,
       year,
@@ -401,7 +409,7 @@ export function applyAIEconomy(gs){
 
 /**
  * How much an AI team may commit to new technical projects this season:
- * 30% of the season's sponsor money, 15% of the cash it started the season
+ * 30% of the season's sponsor and commercial rights money, 15% of the cash it started the season
  * with beyond a year of running costs, and half of the prize money it has won
  * so far. Winning pays for development, as in Motorsport Manager; the rest of
  * the money stays as the team's reserve and carries over to next season.
@@ -422,7 +430,7 @@ export function aiDevelopmentAllowance(gs,teamId,state){
     .filter((row)=>row?.source!=="ai_operating_economy"&&num(row?.amount,0)<0)
     .reduce((sum,row)=>sum-num(row.amount,0),0);
   const allowance=Math.round(
-    0.30*(lines.sponsorsAnnual+upfronts)+
+    0.30*(lines.sponsorsAnnual+lines.commercialRightsAnnual+upfronts)+
     0.15*Math.max(0,opening-lines.fixedCosts)+
     0.50*prize
   );

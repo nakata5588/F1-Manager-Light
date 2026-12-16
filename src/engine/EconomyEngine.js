@@ -18,6 +18,7 @@ import {
   teamSponsorContracts,
 } from "../domain/teamEconomy.js";
 import { aiEconomyDue, applyAIEconomy } from "./AIEconomyEngine.js";
+import { commercialRightsApply, commercialRightsForSeason, commercialRightsLabel, constructorsFundShare } from "../domain/commercialRights.js";
 
 // =================== helpers de datas ===================
 const clampISO = (iso) => String(iso || "").slice(0, 10);
@@ -242,6 +243,22 @@ function processMonthEnd(gs) {
     }
   }
 
+  // 2.1b TV and commercial rights (from 1981): the month's instalment for the
+  // constructors' position of the season before.
+  const rights = commercialRightsForSeason(gs, teamId, Number(prevMonthISO.slice(0, 4)) || y);
+  if (rights.applies && rights.monthly > 0) {
+    const tx = {
+      dateISO: prevMonthISO,
+      type: "income",
+      category: "Commercial Rights",
+      desc: `${commercialRightsLabel(rights)} — ${prevKey}`,
+      amount: rights.monthly,
+      sig: `tvRights:${prevKey}:${teamId}`,
+    };
+    next = recordFinanceTransaction(next, tx);
+    freshTx.push({ ...tx, type: "income" });
+  }
+
   // 2.2 Staff — uma linha por pessoa
   const staff = findContracts(gs, y, "staff").filter(
     (c) => String(pick(c, ["team_id", "team", "constructor", "id"], "")) === String(teamId)
@@ -450,8 +467,11 @@ function processSeasonBonuses(gs) {
     });
   }
 
-  // Constructors' prize fund: the biggest single payment of the season.
-  if (metrics.constructorPosition) {
+  // Constructors' prize fund: the biggest single payment of the season. When
+  // the next season pays commercial rights (from 1981), the same money for
+  // this position is paid through that season instead (commercialRights.js),
+  // so 1980 is the first position paid as commercial rights.
+  if (metrics.constructorPosition && !commercialRightsApply(y + 1)) {
     book({
       type: "income",
       category: "Prize Money - Constructors",
@@ -485,7 +505,14 @@ function processSeasonBonuses(gs) {
     }
   }
 
-  if (lines.length) {
+  // The commercial rights the position earns for next season (not booked now).
+  let rightsLine = "";
+  if (metrics.constructorPosition && commercialRightsApply(y + 1)) {
+    const annual = constructorsFundShare(gs, y + 1, metrics.constructorPosition, metrics.fieldSize);
+    rightsLine = `\n\nCommercial rights for ${y + 1} (P${metrics.constructorPosition}): ${formatMoney(annual)}, paid monthly through the season.`;
+  }
+
+  if (lines.length || rightsLine) {
     next = {
       ...next,
       inbox: [{
@@ -494,7 +521,7 @@ function processSeasonBonuses(gs) {
         from: "Finance Dept.",
         tag: "Finance",
         subject: `Season ${y} — commercial review`,
-        body: `Constructors' championship: P${metrics.constructorPosition || "-"} with ${metrics.points} points.\n\n${lines.join("\n")}`,
+        body: `Constructors' championship: P${metrics.constructorPosition || "-"} with ${metrics.points} points.\n\n${lines.join("\n")}${rightsLine}`,
         unread: true,
       }, ...(next.inbox || [])],
     };
