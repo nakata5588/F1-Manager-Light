@@ -11,6 +11,8 @@ import { create } from "zustand";
 import { createCareerMeta } from "@/core/careerBoundary";
 import { rolloverSeasonPure } from "@/core/season";
 import { fetchSeasonPack, materializeSeasonPackFromDatabaseState, seasonPackStatePatch } from "@/data/seasonPackLoader";
+import { withOpeningEconomy } from "@/domain/openingBudgets.js";
+import { teamStartingBudget } from "@/domain/teamEconomy.js";
 import { defaultDriverCondition } from "@/domain/driverRating";
 import { historicalAssetCandidatesWithOverrides } from "@/domain/historicalAssets";
 import { withVisualAssetOverride, withoutVisualAssetOverride } from "@/domain/visualAssetOverrides";
@@ -249,10 +251,10 @@ export const useGame = create((set, get) => ({
       const pack = await fetchSeasonPack(year);
       const patch = seasonPackStatePatch(pack);
       set((s) => ({
-        gameState: {
+        gameState: withOpeningEconomy({
           ...s.gameState,
           ...patch,
-        },
+        }, year),
       }));
       return { ok: true, source: "season-pack", pack };
     } catch (error) {
@@ -262,7 +264,7 @@ export const useGame = create((set, get) => ({
           const pack = materializeSeasonPackFromDatabaseState(get().gameState, year);
           const patch = seasonPackStatePatch(pack);
           set((s) => ({
-            gameState: {
+            gameState: withOpeningEconomy({
               ...s.gameState,
               ...patch,
               seasonPackMeta: {
@@ -270,7 +272,7 @@ export const useGame = create((set, get) => ({
                 source: "runtime_materializer",
                 generated_file_error: String(error?.message || error),
               },
-            },
+            }, year),
           }));
           return { ok: true, source: "runtime-materializer", pack, error };
         } catch (materializeError) {
@@ -432,7 +434,7 @@ export const useGame = create((set, get) => ({
 
   /** ===================== FILTRO POR ANO ===================== */
   applyYearFilter: (year, opts = {}) => {
-    set(() => ({ gameState: buildYearFilterState(get().gameState, year, opts) }));
+    set(() => ({ gameState: withOpeningEconomy(buildYearFilterState(get().gameState, year, opts), Number(year)) }));
   },
 
   /** ===================== UTIL DE EQUIPA ===================== */
@@ -506,8 +508,10 @@ export const useGame = create((set, get) => ({
     }
 
     const teamId = getTeamId(team || {});
-    const db = get().gameState;
-    const startingBudget = computeStartingBudget(db, teamId, y);
+    // Every team of the season gets its opening budget on one scale (own
+    // team_brands row, its predecessor's, or an era estimate).
+    const db = withOpeningEconomy(get().gameState, y);
+    const startingBudget = teamStartingBudget(db, teamId, y);
     const managerProfile = manager ? createManagerProfile(manager, { year: y, team }) : null;
     const initialDriverConditions = Object.fromEntries(
       (db.drivers || []).map((d) => [String(d?.driver_id ?? d?.id ?? ""), defaultDriverCondition()]).filter(([id]) => id)
@@ -560,7 +564,7 @@ export const useGame = create((set, get) => ({
       }
 
       const teamId = getTeamId(team || {});
-      const db = get().gameState;
+      const db = withOpeningEconomy(get().gameState, y);
       const startingBudget = computeStartingBudget(db, teamId, y);
       const initialDriverConditions = Object.fromEntries(
         (db.drivers || []).map((d) => [String(d?.driver_id ?? d?.id ?? ""), defaultDriverCondition()]).filter(([id]) => id)
