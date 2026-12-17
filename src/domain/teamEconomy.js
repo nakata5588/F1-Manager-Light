@@ -11,7 +11,7 @@
 
 import { isDriverContract } from "./contractRoles.js";
 import { contractActiveForYear, preferLiveRows } from "./liveContracts.js";
-import { seasonFinancialRules } from "./seasonRules.js";
+import { financeEraDefaults, seasonFinancialRules } from "./seasonRules.js";
 import { commercialRightsForSeason, constructorsFundShare } from "./commercialRights.js";
 
 const text=(value)=>String(value??"");
@@ -254,8 +254,20 @@ export function teamStaffPayroll(gs,teamId,year){
     .filter((row)=>row.salary>0);
 }
 
+// team_engines has supply costs for a few seasons only. A team with no engine
+// row at all (while others have one) pays the era's customer lease: 1.8M in
+// 1980 money (the 1980 Cosworth customer rows) times the era's sponsor scale.
+export const REFERENCE_ENGINE_SUPPLY_1980=1_800_000;
+
+export function estimatedEngineSupplyCost(year){
+  const scale=num(financeEraDefaults(num(year,1980))?.sponsor_scale,1);
+  return Math.round(REFERENCE_ENGINE_SUPPLY_1980*scale/50_000)*50_000;
+}
+
 export function teamEngineSupplyCost(gs,teamId,year){
-  const row=yearRow(liveRows(gs,"teamEngines","dbTeamEngines"),teamId,year);
+  const table=liveRows(gs,"teamEngines","dbTeamEngines");
+  const row=yearRow(table,teamId,year);
+  if(!row)return rows(table).length?estimatedEngineSupplyCost(year):0;
   return Math.max(0,num(pick(row,["supply_cost","car_supply_cost"],0),0));
 }
 
