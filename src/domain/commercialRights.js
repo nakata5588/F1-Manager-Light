@@ -17,6 +17,9 @@
 // The previous position comes from the played Save World season when there
 // is one (gs.historySeasons), otherwise from the real championship
 // (dbHistoricalChampionships), which is how a career's first season is paid.
+// A team renamed or taken over for this season (Brawn -> Mercedes in 2010,
+// Jaguar -> Red Bull in 2005, Toro Rosso -> AlphaTauri in 2020, from
+// team_lineage_history) is paid for its predecessor's position.
 
 import { seasonFinancialRules } from "./seasonRules.js";
 
@@ -89,6 +92,43 @@ function standingIndex(gs,list,teamId){
 }
 
 /**
+ * Teams this team continues from in `year`: the lineage rows (team_lineage_
+ * history) whose successor is the team and that take effect that season.
+ */
+export function predecessorTeamIds(gs,teamId,yearInput){
+  const year=num(yearInput,NaN);
+  const id=text(teamId);
+  const lineage=rows(gs?.dbTeamLineageHistory).length?gs.dbTeamLineageHistory:rows(gs?.teamLineageHistory);
+  return rows(lineage)
+    .filter((row)=>text(unwrap(row?.successor_team_id))===id&&num(row?.effective_from_year,NaN)===year)
+    .map((row)=>text(unwrap(row?.predecessor_team_id)))
+    .filter((value)=>value&&value!==id);
+}
+
+/**
+ * A team's place in the constructors' standings of `year`, or of the team it
+ * continues from in `year + 1` (a rename or takeover). Null when it was not
+ * classified.
+ */
+export function previousSeasonStanding(gs,teamId,yearInput){
+  const year=num(yearInput,NaN);
+  const standings=constructorsStandingsForSeason(gs,year);
+  const fieldSize=standings.rows.length;
+  const id=text(teamId);
+  const own=standingIndex(gs,standings.rows,id);
+  if(own>=0)return {position:own+1,field_size:fieldSize,team_id:id,predecessor_name:null,source:standings.source};
+  for(const predecessor of predecessorTeamIds(gs,id,year+1)){
+    const index=standings.rows.findIndex((row)=>teamIdOf(row)===predecessor);
+    if(index>=0){
+      const row=standings.rows[index];
+      return {position:index+1,field_size:fieldSize,team_id:predecessor,
+        predecessor_name:text(unwrap(row?.constructor_name??row?.team_name??row?.name))||predecessor,source:standings.source};
+    }
+  }
+  return null;
+}
+
+/**
  * Commercial rights of a team for a season: the position it is paid for,
  * the annual amount and the monthly instalment. `applies` is false before
  * 1981 (season-end prize fund instead).
@@ -100,13 +140,13 @@ export function commercialRightsForSeason(gs,teamId,yearInput=gs?.activeYear){
     return {applies:false,year,basis_year:null,position:null,field_size:0,annual:0,monthly:0,basis:null,source:null};
   }
   const standings=constructorsStandingsForSeason(gs,year-1);
-  const index=standingIndex(gs,standings.rows,id);
+  const standing=previousSeasonStanding(gs,id,year-1);
   const fieldSize=standings.rows.length||Math.max(1,rows(gs?.teams).length);
   let annual=0;
   let basis="new_entrant";
   let position=null;
-  if(index>=0){
-    position=index+1;
+  if(standing){
+    position=standing.position;
     basis="previous_season";
     annual=constructorsFundShare(gs,year,position,fieldSize);
   }else{
@@ -121,6 +161,7 @@ export function commercialRightsForSeason(gs,teamId,yearInput=gs?.activeYear){
     annual,
     monthly:Math.round(annual/12),
     basis,
+    predecessor_name:standing?.predecessor_name??null,
     source:standings.source,
   };
 }
@@ -129,6 +170,6 @@ export function commercialRightsForSeason(gs,teamId,yearInput=gs?.activeYear){
 export function commercialRightsLabel(rights){
   if(!rights?.applies)return "";
   return rights.basis==="previous_season"
-    ?`P${rights.position} of ${rights.field_size} in ${rights.basis_year}`
+    ?`P${rights.position} of ${rights.field_size} in ${rights.basis_year}${rights.predecessor_name?` (as ${rights.predecessor_name})`:""}`
     :`New entrant (not classified in ${rights.basis_year})`;
 }
