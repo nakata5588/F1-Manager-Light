@@ -6,6 +6,7 @@
 // source for structural future information and newly eligible entity identity.
 
 import { sponsorContractsForNewSeason } from "../domain/teamEconomy.js";
+import { hallOfFameClass } from "../domain/hallOfFame.js";
 import { seasonStartMentalState } from "../domain/driverMentalState.js";
 import { applySeasonTeamReputation } from "../domain/teamReputation.js";
 import { materializeNextSeasonTechnicalWorld } from "../domain/nextSeasonMaterialization.js";
@@ -537,5 +538,33 @@ export function materializeNextCareerSeason(state,targetYearInput){
     _seasonFinishedAt:null,
     showSeasonSummary:false,
   };
-  return initializeLowerSeriesSeason(nextState);
+  return initializeLowerSeriesSeason(withHallOfFameClassMail(nextState,targetYear));
+}
+
+// The drivers who enter the Hall of Fame this season (retired with a Hall of
+// Fame score), announced in one mail when the season starts.
+function withHallOfFameClassMail(state,targetYear){
+  let inducted=[];
+  try{inducted=hallOfFameClass(state,targetYear);}catch{inducted=[];}
+  if(!inducted.length)return state;
+  const id=`hall_of_fame_${targetYear}`;
+  if((state.inbox||[]).some((row)=>row?.id===id))return state;
+  const line=(m)=>`${m.name} (${m.first_year}–${m.last_year}): ${m.titles} title${m.titles===1?"":"s"}, ${m.wins} win${m.wins===1?"":"s"}, ${m.podiums} podiums, ${m.poles} poles.`;
+  return {
+    ...state,
+    inbox:[{
+      id,
+      date:`${targetYear}-01-01`,
+      from:"FIA",
+      type:"FIA",
+      tag:"Hall of Fame",
+      subject:`Hall of Fame: class of ${targetYear}`,
+      body:[
+        `${inducted.length} driver${inducted.length===1?" enters":"s enter"} the Hall of Fame this season:`,
+        ...inducted.map(line),
+        "See Champions > Hall of Fame.",
+      ].join("\n"),
+      unread:true,
+    },...(state.inbox||[])],
+  };
 }
