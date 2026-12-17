@@ -151,6 +151,16 @@ test("historical formats follow the era",()=>{
   assert.equal(sessionLengthMs("1h"),3600000);
 });
 
+test("era formats limit the grid: 24 starters to 1981, 26 from 1982",()=>{
+  assert.equal(historicalQualifyingFormat(1960).max_starters,undefined);
+  assert.equal(historicalQualifyingFormat(1975).max_starters,24);
+  assert.equal(historicalQualifyingFormat(1981).max_starters,24);
+  assert.equal(historicalQualifyingFormat(1982).max_starters,26);
+  assert.equal(historicalQualifyingFormat(1995).max_starters,26);
+  assert.equal(historicalQualifyingFormat(2020).max_starters,26);
+  assert.equal(resolveQualifyingRules({activeYear:1981},{}).max_starters,24);
+});
+
 test("a year outside the season's explicit rule uses its era format",()=>{
   const rule1980={rule_id:"qual_1980",year_from:1980,year_to:1980,strategy:"best_time_across_sessions",session_count:2,session_length:"1h",max_starters:24};
   const kept=resolveQualifyingRules({qualifyingRules:{...rule1980,year:1980},activeYear:1980},{});
