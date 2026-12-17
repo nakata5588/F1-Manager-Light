@@ -5,8 +5,9 @@ import {DriverPortrait,TeamLogo} from "../components/entity/EntityVisuals.jsx";
 import {championshipRuleForYear} from "../domain/championshipRules.js";
 import {canonicalTeamId,canonicalTeamName} from "../domain/teamIdentity.js";
 import {createHistoricalResultTeamResolver} from "../domain/historicalResultTeamResolver.js";
+import {CareerPanel,HallOfFamePanel,RecordsPanel} from "../components/history/HallOfFamePanels.jsx";
 
-const tabs=[["champions","Champions"],["rules","Rules & Regulations"]];
+const tabs=[["champions","Champions"],["records","Records"],["hall","Hall of Fame"],["career","Your Career"],["rules","Rules & Regulations"]];
 const rows=(v)=>Array.isArray(v)?v:[];
 const yearOf=(r)=>Number(r?.year);
 const clean=(v)=>String(v??"").trim();
@@ -318,6 +319,10 @@ export default function Champions(){
           </div>
         </div>
       )}
+
+      {tab==="records"&&<RecordsPanel gs={gs}/>}
+      {tab==="hall"&&<HallOfFamePanel gs={gs}/>}
+      {tab==="career"&&<CareerPanel gs={gs}/>}
 
       {tab==="rules"&&(
         <div className="space-y-3">
